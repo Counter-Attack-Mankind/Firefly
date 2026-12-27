@@ -1,4 +1,3 @@
-const leaderboardListEl = document.getElementById("leaderboardList");
 const leaderboardStatusEl = document.getElementById("leaderboardStatus");
 const playerNameEl = document.getElementById("playerName");
 const settlementOverlayEl = document.getElementById("settlementOverlay");
@@ -17,7 +16,7 @@ const localBoardKey = "stickman_local_top10_v1";
 function localScores() {
   try {
     const entries = JSON.parse(localStorage.getItem(localBoardKey) || "[]");
-    return Array.isArray(entries) ? entries.filter(e => Number.isFinite(e?.score)).slice(0, 10) : [];
+    return Array.isArray(entries) ? entries.filter(e => Number.isFinite(e?.score)) : [];
   } catch {
     return [];
   }
@@ -54,38 +53,51 @@ function setLeaderboardStatus(text) {
   }
 }
 
-function renderLeaderboard(entries) {
-  const topEntries = (entries || []).slice(0, 10);
-  leaderboardEntries = topEntries;
-  state.leaderboardTopScore = Math.max(0, Math.floor(Number(topEntries[0]?.score || 0)));
-  if (typeof updateScore === "function") {
-    updateScore();
-  }
-  window.parent?.postMessage(
-    { type: "stickman:leaderboard", entries: topEntries, local: !online },
-    window.location.origin
-  );
-  if (!leaderboardListEl) {
-    return;
-  }
-  if (topEntries.length === 0) {
-    leaderboardListEl.innerHTML = '<li class="leaderboard-empty">还没有分数，来拿第一个第一名。</li>';
-    return;
-  }
-  leaderboardListEl.innerHTML = topEntries
-    .map((entry, index) => {
-      const name = sanitizePlayerName(entry.name);
-      const score = Number(entry.score || 0).toLocaleString();
-      return `<li><span class="leaderboard-row"><span class="leaderboard-rank">${index + 1}</span><span class="leaderboard-name">${name}</span><span class="leaderboard-score">${score}</span></span></li>`;
-    })
-    .join("");
+let weeklyEntries = [];
+let boardWeek = 0;
+let pendingRequest = 0;
+
+function weekStart() {
+  const offset = 8 * 3600000;
+  const day = new Date(Date.now() + offset);
+  return day.setUTCHours(0, 0, 0, 0) - ((day.getUTCDay() + 6) % 7) * 86400000 - offset;
 }
 
-function getTenthScore() {
-  if (leaderboardEntries.length < 10) {
-    return 0;
-  }
-  return Math.floor(Number(leaderboardEntries[9]?.score || 0));
+function publishBoards() {
+  if (boardWeek) window.parent?.postMessage({
+    type: "stickman:leaderboard", entries: leaderboardEntries, weekly: weeklyEntries, local: !online
+  }, window.location.origin);
+}
+
+window.addEventListener("message", event => {
+  if (event.source === window.parent && event.origin === window.location.origin &&
+      event.data?.type === "stickman:request-boards") publishBoards();
+});
+
+function renderLeaderboard({ entries, weekly }) {
+  if (!Array.isArray(entries) || !Array.isArray(weekly)) throw new Error("Invalid leaderboard");
+  boardWeek = weekStart();
+  leaderboardEntries = entries.slice(0, 10);
+  weeklyEntries = weekly.slice(0, 10);
+  state.leaderboardTopScore = Number(leaderboardEntries[0]?.score || 0);
+  if (typeof updateScore === "function") updateScore();
+  publishBoards();
+}
+
+function localBoards(scores) {
+  const sorted = scores.sort((a, b) => b.score - a.score);
+  const monday = weekStart();
+  return {
+    entries: sorted.slice(0, 10),
+    weekly: sorted.filter(e => Date.parse(e.created_at) >= monday).slice(0, 10)
+  };
+}
+
+function rankText(rankOf) {
+  const week = rankOf(weeklyEntries);
+  const total = rankOf(leaderboardEntries);
+  return [week && week <= 10 ? `周榜第 ${week} 名` : "",
+    total && total <= 10 ? `总榜第 ${total} 名` : ""].filter(Boolean).join(" · ");
 }
 
 function getRankForScore(score, entries = leaderboardEntries) {
@@ -121,23 +133,25 @@ function showSettlement(score) {
 
   document.getElementById("runStats").textContent =
     `${getCurrentCharacterConfig().name}   ·   ${Math.floor(state.distance)} m   ·   金币 ${state.collected}   ·   最高连收 ${state.bestCombo}   ·   本机最佳 ${state.highScore}\n连收奖励 +${state.comboBonus}   ·   惊险！${state.perfectCount} 次 +${state.perfectBonus}   ·   逃脱 ${state.bossEscapes} 次`;
-  const tenthScore = getTenthScore();
-  const canRank = finalScore > 0 && (leaderboardEntries.length < 10 || finalScore > tenthScore);
+  if (boardWeek !== weekStart()) {
+    weeklyEntries = [];
+    if (boardWeek) loadLeaderboard();
+  }
+  const ranks = rankText(entries => getRankForScore(finalScore, entries));
   const board = online ? "在线榜" : "本机榜";
   settlementSubmitButtonEl.textContent = online ? "提交成绩" : "保存到本机";
   if (finalScore === 0) {
     setSettlementMessage("跃过第一个路锥试试！");
     setSettlementFormVisible(false);
-  } else if (canRank) {
-    const rank = getRankForScore(finalScore);
-    setSettlementMessage(`${board}预计第 ${rank} 名 · 输入昵称记录成绩`);
+  } else if (ranks) {
+    setSettlementMessage(`${board}预计 · ${ranks}`);
     setSettlementFormVisible(true);
     if (settlementNameInputEl) {
       settlementNameInputEl.value = sanitizePlayerName(readPreference(leaderboardNameKey) || "");
     }
   } else {
-    const diff = Math.max(1, tenthScore - finalScore + 1);
-    setSettlementMessage(`距离${board}第 10 名还差 ${diff.toLocaleString()} 分。`);
+    const diff = Math.max(1, weeklyEntries[9].score - finalScore + 1);
+    setSettlementMessage(`距离${board}周榜第 10 名还差 ${diff.toLocaleString()} 分。`);
     setSettlementFormVisible(false);
   }
   setSettlementVisible(true);
@@ -153,18 +167,21 @@ function hideSettlement() {
 }
 
 async function loadLeaderboard() {
+  const request = ++pendingRequest;
   try {
     const response = await fetch(leaderboardApi, { headers: { accept: "application/json" } });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`);
     }
     const data = await response.json();
+    if (request !== pendingRequest) return;
     online = true;
-    renderLeaderboard(data.entries || []);
+    renderLeaderboard(data);
     setLeaderboardStatus("");
   } catch (_error) {
+    if (request !== pendingRequest) return;
     online = false;
-    renderLeaderboard(localScores());
+    renderLeaderboard(localBoards(localScores()));
     setLeaderboardStatus("排行榜服务暂不可用，分数会先保存在本机。");
   }
 }
@@ -182,21 +199,22 @@ async function submitLeaderboardScore(score) {
   }
   try {
     const name = getPlayerName();
+    const character = state.characterId;
     if (!online) {
-      const entry = { name, score: finalScore };
-      const entries = [...localScores(), entry].sort((a, b) => b.score - a.score).slice(0, 10);
-      localStorage.setItem(localBoardKey, JSON.stringify(entries));
-      renderLeaderboard(entries);
-      const rank = entries.indexOf(entry) + 1;
-      setSettlementMessage(rank ? `${name}，本机榜第 ${rank} 名！` : "成绩未进入本机前十。");
+      const entry = { name, score: finalScore, character, created_at: new Date().toISOString() };
+      const boards = localBoards([...localScores(), entry]);
+      localStorage.setItem(localBoardKey, JSON.stringify([...new Set([...boards.entries, ...boards.weekly])]));
+      renderLeaderboard(boards);
+      const ranks = rankText(entries => entries.indexOf(entry) + 1);
+      setSettlementMessage(ranks ? `${name}，本机榜 · ${ranks}` : "成绩未进入本机前十。");
       setSettlementFormVisible(false);
-      return entries;
+      return boards.entries;
     }
     const response = await fetch(leaderboardApi, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
-        name,
+        name, character,
         score: finalScore,
       }),
     });
@@ -204,13 +222,14 @@ async function submitLeaderboardScore(score) {
       throw new Error(`HTTP ${response.status}`);
     }
     const data = await response.json();
+    pendingRequest++;
     const entries = data.entries || [];
     online = true;
-    renderLeaderboard(entries);
+    renderLeaderboard(data);
     if (version !== runVersion) return entries;
     setLeaderboardStatus("分数已提交。");
-    const rank = entries.findLastIndex(e => e.name === name && Number(e.score) === finalScore) + 1;
-    setSettlementMessage(rank ? `${name}，当前榜单第 ${rank} 名！` : "成绩已提交，暂未进入前十。");
+    const ranks = rankText(list => list.findIndex(e => e.id === data.submittedId) + 1);
+    setSettlementMessage(ranks ? `${name}，${ranks}！` : "成绩已提交，暂未进入前十。");
     setSettlementFormVisible(false);
     return entries;
   } catch (_error) {
@@ -274,4 +293,9 @@ settlementOverlayEl?.addEventListener("pointerdown", (event) => {
   event.stopPropagation();
 });
 
+function refreshWeek() {
+  if (!document.hidden && boardWeek && boardWeek !== weekStart()) loadLeaderboard();
+}
+document.addEventListener("visibilitychange", refreshWeek);
+window.setInterval(refreshWeek, 60000);
 loadLeaderboard();

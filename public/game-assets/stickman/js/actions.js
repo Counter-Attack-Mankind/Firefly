@@ -167,7 +167,7 @@ function addSecretCharge(amount) {
 
 function useChargedSkill() {
   if (state.tutorial) return;
-  if (!state.running || state.paused || state.boss?.attack?.biteAt != null) return;
+  if (!state.running || state.paused) return;
   const skill = getCurrentCharacterConfig();
   if ((skill.skillType === "dash" || skill.skillType === "dream") &&
       obstacles.some(o => o.type === "wind" && !o.passed)) {
@@ -538,9 +538,9 @@ function addCsySlideCharge(deltaMs) {
 }
 
 function queuePlunge() {
-  if (player.onGround) return;
+  if (player.onGround || !player.jumpsUsed) return;
   const attack = state.boss?.attack;
-  if ((attack?.type === "drum" && attack.stomps < drums.count) ||
+  if ((attack?.type === "drum" && attack.missedAt == null && attack.stomps < drums.count) ||
       (attack?.type === "core" && !attack.scored)) attack.plunge = true;
 }
 
@@ -551,7 +551,7 @@ function jump() {
   }
   const airborneJump = player.jumpsUsed > 0;
   const consumesCsyTripleJump = state.characterId === "csy" && player.jumpsUsed === 2 && state.secretReady;
-  if (hasLjwDash() || state.boss?.attack?.biteAt != null) return;
+  if (hasLjwDash()) return;
   player.slideBlend = 0;
   state.lastJumpAt = state.elapsed;
   player.jumpFromY = player.y;
@@ -559,6 +559,14 @@ function jump() {
   player.vy = airborneJump ? doubleJumpPower : jumpPower;
   player.onGround = false;
   player.jumpsUsed += 1;
+  // The tall worm tracks takeoff during the green window. Keep the interval
+  // between the first jump and the breach consistent for slower reactions.
+  const attack = state.boss?.attack;
+  if (!airborneJump && attack?.type === "surge" && attack.remaining > 150 &&
+      attack.remaining <= attack.spec.firstCue && !attack.locked) {
+    attack.locked = true;
+    attack.remaining = attack.spec.firstCue;
+  }
   if (airborneJump) takeWindJump();
   if (consumesCsyTripleJump) {
     state.secretReady = false;

@@ -213,21 +213,14 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
       continue;
     }
     if (o.type === "sandstorm") {
-      const now = state.elapsed;
-      if (state.sandstormTriggeredThisDesert) {
-        continue;
-      }
-      const warningLead = Math.max(480, state.speed * 120);
-      if (!o.warned && o.x < canvas.width + warningLead) {
-        o.warned = true;
-        o.triggerAt = now + 2000;
-        state.sandstormWarningUntil = Math.max(state.sandstormWarningUntil, o.triggerAt);
-      }
-      if (!o.triggered && o.warned && now >= o.triggerAt) {
-        o.triggered = true;
+      // At top speed the marker can leave the screen before the warning ends.
+      // Schedule both phases together and discard the invisible marker.
+      if (!state.sandstormTriggeredThisDesert) {
         state.sandstormTriggeredThisDesert = true;
-        state.sandstormUntil = Math.max(state.sandstormUntil, now + 8000);
+        state.sandstormWarningUntil = state.elapsed + 2000;
+        state.sandstormUntil = state.sandstormWarningUntil + 8000;
       }
+      obstacles.splice(i, 1);
       continue;
     }
     if (o.challenge) updateChallenge(o, invincible);

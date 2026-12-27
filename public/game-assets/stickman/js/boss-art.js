@@ -217,12 +217,6 @@ function drawBossChase() {
     ctx.translate(-155 - recoil * 54, 0);
     ctx.rotate(-0.19 * roar - 0.23 * recoil);
     ctx.translate(155, 0);
-    const bite = biteProgress(attack);
-    if (bite) {
-      const snap = Math.max(0, 1 - Math.abs(state.elapsed - attack.biteAt - biteContactMs) / 125);
-      ctx.rotate(-0.18 * Math.sin(Math.PI * bite) + 0.14 * snap);
-      ctx.scale(1 + 0.22 * bite, 1 + 0.22 * bite - 0.15 * snap);
-    }
     drawNian(t);
   }
   ctx.restore();

@@ -270,32 +270,58 @@ function drawPlayer() {
 
 
 
-function drawSandstormOverlay() {
-  const now = state.elapsed;
-  const warningActive = now < state.sandstormWarningUntil;
-  const stormActive = now < state.sandstormUntil;
-  if (!warningActive && !stormActive) {
-    return;
-  }
-  ctx.save();
-  if (stormActive) {
-    const hb = playerHitbox();
-    const cx = hb.x + hb.w * 0.5 + 150;
-    const cy = hb.y + hb.h * 0.48;
-    const mask = ctx.createRadialGradient(cx, cy, 100, cx, cy, 600);
-    mask.addColorStop(0, "rgba(0, 0, 0, 0)");
-    mask.addColorStop(1, "rgba(0, 0, 0, 1)");
-    ctx.fillStyle = mask;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
+function stormStatus() {
+  const warning = state.elapsed < state.sandstormWarningUntil;
+  const left = (warning ? state.sandstormWarningUntil : state.sandstormUntil) - state.elapsed;
+  if (left <= 0) return null;
+  return {
+    warning, left,
+    title: warning ? "沙暴将至" : "穿越沙暴",
+    hint: warning ? "留意前方石柱" : "距风停 " + (left / 1000).toFixed(1) + " 秒",
+    progress: left / (warning ? 2000 : state.tutorial ? 5000 : 8000)
+  };
+}
 
-  if (warningActive) {
-    const alpha = Math.sin(now * 0.018) > 0 ? 0.98 : 0.28;
-    ctx.fillStyle = `rgba(220, 38, 38, ${alpha})`;
-    ctx.font = "bold 34px Microsoft YaHei, Arial";
-    ctx.textAlign = "center";
+function drawSandstormOverlay() {
+  const storm = stormStatus();
+  if (!storm) return;
+  const { warning, left, progress, title, hint } = storm;
+  const now = state.elapsed;
+  ctx.save();
+  const strength = warning ? 0.4 * (1 - progress) : Math.min(1, left / 720, 0.4 + (1 - progress) * 9);
+  ctx.globalAlpha = strength;
+  const cx = player.x + 110;
+  const mask = ctx.createRadialGradient(cx, 255, 130, cx, 255, 640);
+  mask.addColorStop(0, "#ffc76600");
+  mask.addColorStop(0.56, "#d27c3b69");
+  mask.addColorStop(1, "#713448e8");
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < 86; i++) {
+    const x = 1080 - (i * 313 + now * (0.35 + i % 7 * 0.07)) % 1250;
+    const y = (i * 79) % 420 + 12 * Math.sin(now / 210 + i);
+    ctx.fillStyle = i % 3 ? "#ffdfa469" : "#fff3c4ab";
+    ctx.fillRect(x, y, i % 5 ? 2 + i % 4 : 26 + i % 57, i % 2 ? 1 : 2);
+  }
+  if (!useCompactStatus() && !state.tutorial) {
+    ctx.globalAlpha = Math.min(1, left / 210 + (warning ? 0.65 : 0));
+    ctx.translate(18, 86);
+    ctx.fillStyle = "#281d30ee";
+    roundRect(0, 0, 260, 53, 14);
+    ctx.fill();
+    paintShape(ctx, "M12 18 H29 A5 5 0 1 0 24 13 M9 24 H36 A4 4 0 1 0 32 20 M14 30 H28 A4 4 0 1 1 24 34", null, "#ffcc76", 2.5);
+    ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("沙尘暴出现！！", canvas.width / 2, 76);
+    ctx.font = "bold 19px Microsoft YaHei";
+    ctx.fillStyle = "#ffda89";
+    ctx.fillText(title, 53, 24);
+    ctx.fillStyle = "#fff2d9";
+    ctx.font = "bold 15px Microsoft YaHei";
+    ctx.fillText(hint, 144, 24);
+    ctx.fillStyle = "#ffffff38";
+    ctx.fillRect(15, 42, 230, 3);
+    ctx.fillStyle = "#ffb85f";
+    ctx.fillRect(15, 42, 230 * (warning ? 1 - progress : progress), 3);
   }
   ctx.restore();
 }
@@ -424,40 +450,17 @@ function drawCannonWarning(y) {
   ctx.restore();
 }
 
-// Only paired rockets carry a sustained, damaging exhaust jet.
-function drawRocket(x, y, pitch = 0, jet = 0) {
+function drawRocket(x, y, pitch = 0, paired = false) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(pitch);
-  const plume = (jet ? 55 + jet : 76) + 9 * Math.sin(state.elapsed / 24);
+  const plume = (paired ? 51 : 76) + 6 * Math.sin(state.elapsed / 24);
   const glow = ctx.createLinearGradient(26, 0, plume, 0);
   glow.addColorStop(0, "#fffbd4");
   glow.addColorStop(0.38, "#ffb728");
   glow.addColorStop(1, "#ff420000");
   ctx.shadowColor = "#ff6414";
   ctx.shadowBlur = 9;
-  if (jet) {
-    const heat = ctx.createLinearGradient(0, -13, 0, 13);
-    ["#ff280000", "#ff490e", "#ffdc4f", "#fffbd4", "#ffdc4f", "#ff490e", "#ff280000"]
-      .forEach((color, i) => heat.addColorStop(i / 6, color));
-    ctx.fillStyle = heat;
-    ctx.beginPath();
-    ctx.moveTo(26, -12);
-    ctx.lineTo(jet + 12, -11);
-    ctx.lineTo(jet + 41, -6);
-    ctx.lineTo(jet + 24, -3);
-    ctx.lineTo(plume, 0);
-    ctx.lineTo(jet + 25, 4);
-    ctx.lineTo(jet + 37, 8);
-    ctx.lineTo(jet + 13, 11);
-    ctx.lineTo(26, 12);
-    ctx.fill();
-    ctx.fillStyle = "#ffad32";
-    for (let i = 0; i < 9; i++) {
-      const dx = (i * 43 + state.elapsed * 0.7) % jet;
-      ctx.fillRect(30 + dx, (i % 2 ? 1 : -1) * (8 + i % 6), 8, 2);
-    }
-  }
   ctx.fillStyle = glow;
   ctx.beginPath();
   ctx.moveTo(23, -7);
@@ -730,7 +733,6 @@ state.sparks.forEach(s => {
 
   drawRunnerEffects();
   drawPlayer();
-  if (state.boss?.attack?.snapped) drawBiteImpact(state.boss.attack);
   drawDebugDistances();
   ctx.restore();
   drawDangerVignette();

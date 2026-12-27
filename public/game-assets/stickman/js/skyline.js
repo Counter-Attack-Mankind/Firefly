@@ -150,6 +150,7 @@ function paintPanorama(ctx, scroll, id) {
     ctx.fill();
   }
   for (const [index, layer] of strips.entries()) {
+    if (index) paintScenery(ctx, id, scroll);
     const offset = Math.floor(scroll * (index ? 0.24 : 0.075)) % 960;
     ctx.drawImage(layer, -offset, 0);
     ctx.drawImage(layer, 960 - offset, 0);

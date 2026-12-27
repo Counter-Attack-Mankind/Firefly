@@ -1,38 +1,26 @@
 const nianHealth = 3;
 const throwDuration = 480;
-const drums = { count: 3, top: playerGroundY - 52, spacing: 740, speed: 0.385, reach: 96 };
-const biteContactMs = 510;
+const drums = { count: 3, top: playerGroundY - 52, spacing: 705 };
 const lionFlightMs = 390;
 
-function drumArrival(attack, index) {
-  return attack.remaining - (drums.count - 1 - index) * drums.spacing;
+function drumX(attack, index) {
+  return chaseTargetX(attack, (drums.count - 1 - index) * drums.spacing);
 }
 
-function drumX(attack, index) {
-  return player.x + drumArrival(attack, index) * drums.speed;
+function drumReach(attack) {
+  return 96 + (attack.pace - 6.6) * 8;
 }
 
 function drumJumpDue(attack) {
-  if (attack.biteAt != null || attack.stomps >= drums.count || !player.onGround) return false;
-  return drumArrival(attack, attack.stomps) <= (attack.stomps ? 735 : 710);
+  if (attack.missedAt != null || attack.stomps >= drums.count || player.jumpsUsed > 0) return false;
+  return drumX(attack, attack.stomps) - player.x <= attack.pace * (attack.stomps ? 41 : 39);
 }
 
 // One-way surfaces. Only a descending foot crossing the next drum counts.
 function updateDrums(attack, previousY) {
-  if (attack.biteAt != null) {
-    const age = state.elapsed - attack.biteAt;
-    // A late double jump can still be airborne when the first drum passes.
-    if (!player.onGround) player.vy = Math.max(0, player.vy) + fastFallAccel;
-    if (age >= biteContactMs && !attack.snapped) {
-      attack.snapped = true;
-      playTone(340, 160, "sawtooth", 0.09, 45);
-      playTone(136, 320, "triangle", 0.26, 39);
-    }
-    if (age >= biteContactMs + 310) triggerGameOver();
-    return;
-  }
+  if (attack.missedAt != null) return;
   const next = attack.stomps;
-  const over = index => Math.abs(drumX(attack, index) - player.x) <= drums.reach;
+  const over = index => Math.abs(drumX(attack, index) - player.x) <= drumReach(attack);
   const crossing = previousY <= drums.top && player.y >= drums.top && player.vy >= 0;
   const landing = crossing && next < drums.count && over(next) && player.jumpsUsed > 0;
   if (landing || (crossing && next > 0 && over(next - 1))) {
@@ -50,26 +38,20 @@ function updateDrums(attack, previousY) {
     return;
   }
   if (next === drums.count) return;
-  const missed = drumX(attack, next) < player.x - drums.reach;
-  const slipped = next > 0 && player.y > drums.top;
+  const missed = drumX(attack, next) < player.x - drumReach(attack);
+  // Leaving a drum edge still allows a jump until the feet touch the road.
+  const slipped = next > 0 && player.onGround && player.y > drums.top;
   if (missed || slipped) {
-    attack.biteAt = state.elapsed;
-    state.downPressed = false;
-    playChaseEffect("roar");
+    attack.missedAt = state.elapsed;
+    attack.plunge = false;
+    playTone(260, 185, "triangle", 0.07, 112);
   }
-}
-
-function biteProgress(attack) {
-  if (attack?.biteAt == null) return 0;
-  const t = Math.min(1, (state.elapsed - attack.biteAt) / biteContactMs);
-  return t * t * (3 - 2 * t);
 }
 
 function nianNose(boss) {
   const attack = boss.attack;
   const surge = attack?.type === "rift" ? Math.max(0, 1 - Math.abs(attack.remaining) / 480) : 0;
-  const base = -24 + 242 * boss.approach + 21 * surge;
-  return base + (player.x + 41 - base) * biteProgress(attack);
+  return -24 + 242 * boss.approach + 21 * surge;
 }
 
 function lionPathY(distance) {
@@ -140,8 +122,8 @@ function nianInstruction(attack) {
   if (attack.toss && attack.type === "lion" && attack.remaining > -160) return "↓ 保持下铲";
   if (attack.toss) return "鞭炮反击！";
   if (attack.type === "drum") {
-    if (attack.biteAt != null) return attack.snapped ? "被年兽咬住！" : "漏踩！年兽逼近";
-    if (!player.onGround && !attack.plunge) return "↓ 下铲落鼓";
+    if (attack.missedAt != null) return "断连 · 无鞭炮";
+    if (player.jumpsUsed > 0 && !attack.plunge) return "↓ 下铲落鼓";
     if (drumJumpDue(attack)) return "↑ 跳上第 " + (attack.stomps + 1) + " 面";
     return "连踩战鼓  " + attack.stomps + " / " + drums.count;
   }

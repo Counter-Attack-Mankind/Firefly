@@ -75,6 +75,7 @@ for (const [id, look] of Object.entries(runnerLooks)) {
 	for (let i = 0; state.tutorial && i < 12000; i++) {
 		const practice = state.tutorial;
 		const cue = game.lessonCue();
+		if (practice.lesson.boss) assert.equal(game.lessonRate(16), 1);
 		if (!practice.feedback && cue) respond(cue, practice.lesson.slide);
 		const scroll = state.scroll;
 		const moving = practice.feedback === "pass";
@@ -113,7 +114,7 @@ console.log(Object.keys(runnerLooks).length, "runners passed all", lessons.lengt
 
 // Fast first inputs followed by slower second inputs (and the reverse) should
 // work. Check both ends independently, including a short tap for the stomp.
-for (const type of ["fins", "salvo", "core", "wind"]) {
+for (const type of ["fins", "salvo", "reverse", "surge", "core", "wind"]) {
 	const index = lessons.findIndex((lesson) => lesson.type === type);
 	for (const delays of [[0, 12], [12, 0], [18, 0], [18, 18]]) {
 		reset();
@@ -327,7 +328,7 @@ for (const speed of [6.6, 13.5]) {
 			}
 			const first = ["eruption", "rock", "core"];
 			assert.deepEqual(sequence, [
-				...first, ...(missFirst ? first : []), "fins", "rock", "eruption", "core",
+				...first, ...(missFirst ? first : []), "fins", "rock", "surge", "core",
 			]);
 			assert.equal(seals, 0);
 			assert.equal(state.bossEscapes, 1);
@@ -336,3 +337,71 @@ for (const speed of [6.6, 13.5]) {
 	}
 }
 console.log("Worm phase changes, missed cores, delayed inputs and escape passed");
+
+function startAttack(scene, type, speed) {
+	reset(scene, speed);
+	state.nextSceneDistance = 0;
+	step();
+	const boss = state.boss;
+	boss.phase = "fight";
+	boss.cleared = 2;
+	player.x = game.bossRunX(boss.pattern);
+	game.startBossWave(boss);
+	assert.equal(boss.attack.type, type);
+	return boss.attack;
+}
+
+for (const speed of [6.6, 10, 13.5]) {
+	for (const delay of [0, 8, 12]) {
+		for (const stopAfter of [0, 1, 2, 3]) {
+			const drum = startAttack("maze", "drum", speed);
+			let pending;
+			for (let i = 0; i < 360 && state.boss.attack === drum; i++) {
+				const cue = game.bossActionCue(drum);
+				if (cue && drum.stomps < stopAfter) pending ??= { cue, at: i + delay };
+				if (pending?.at === i) {
+					respond(pending.cue);
+					pending = null;
+				}
+				const before = game.drumX(drum, 0);
+				const scroll = state.scroll;
+				step();
+				assert.ok(state.running && state.speed >= speed);
+				assert.ok(Math.abs(before - game.drumX(drum, 0) - (state.scroll - scroll)) < 1e-6);
+			}
+			assert.equal(drum.stomps, stopAfter);
+			assert.equal(!!drum.toss, stopAfter === 3);
+			assert.equal(state.boss.hp, stopAfter === 3 ? 2 : 3);
+			assert.equal(state.boss.cleared, 3);
+		}
+	}
+	reset("desert", speed);
+	obstacles.push({ type: "sandstorm", x: 1260, w: 118 });
+	step();
+	assert.equal(state.sandstormWarningUntil - state.elapsed, 2000);
+	assert.equal(state.sandstormUntil, state.sandstormWarningUntil + 8000);
+	for (let frame = 0; frame < 125; frame++) step();
+	assert.ok(state.sandstormUntil > state.elapsed && state.sandstormWarningUntil < state.elapsed);
+
+	const core = startAttack("desert", "core", speed);
+	for (let frame = 0; frame < 240 && !core.scored && state.boss.attack === core; frame++) {
+		const x = game.wormCoreX(core);
+		const scroll = state.scroll;
+		const cue = game.bossActionCue(core);
+		if (cue) respond(cue);
+		step();
+		assert.ok(Math.abs(x - game.wormCoreX(core) - (state.scroll - scroll)) < 1e-6);
+	}
+	assert.ok(core.scored && state.speed >= speed);
+}
+for (const [type, expected] of [["eruption", "pass"], ["surge", "retry"]]) {
+	reset();
+	game.startLesson(lessons.findIndex(l => l.type === type));
+	const practice = state.tutorial;
+	for (let i = 0; i < 300 && !practice.feedback; i++) {
+		if (["now", "first"].includes(game.lessonCue())) game.jump();
+		step();
+	}
+	assert.equal(practice.feedback, expected);
+}
+console.log("Road speed, drum rewards, missed beats and breach heights passed");

@@ -159,7 +159,8 @@ function drawWormBreach(attack) {
   const x = player.x;
   const age = spec.lead - remaining;
   const rise = wormBreach(attack);
-  const charging = Math.min(1, age / (spec.lead - spec.cue));
+  const charging = Math.min(1, age / (spec.lead - (spec.firstCue ?? spec.cue)));
+  const cue = wormCue(attack);
   const opacity = smoothStep((remaining + 730) / 530);
   const width = 65 + 115 * (1 - charging);
   ctx.save();
@@ -173,7 +174,7 @@ function drawWormBreach(attack) {
   for (let i = 0; i < 4; i++) {
     const u = (i / 4 + age / 790) % 1;
     ctx.globalAlpha = opacity * (1 - u);
-    ctx.strokeStyle = remaining <= spec.cue ? "#ffff99" : "#ff8b40";
+    ctx.strokeStyle = charging === 1 ? "#99fff1" : "#ff8b40";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.ellipse(0, 5, 55 + 115 * u, 5 + 23 * u, 0, 0, Math.PI * 2);
@@ -185,11 +186,26 @@ function drawWormBreach(attack) {
   ctx.ellipse(0, 3, 83 * charging, 4 + 10 * charging, 0, 0, Math.PI * 2);
   ctx.fill();
   if (remaining > 0) {
+    // The gauge is below the feet, away from the airborne runner.
+    const color = charging === 1 ? "#8dffee" : "#ffbc54";
+    ctx.fillStyle = "#251732ed";
+    ctx.beginPath();
+    ctx.roundRect(-98, 15, 196, 35, 12);
+    ctx.fill();
+    for (let i = 0; i < 10; i++) {
+      ctx.fillStyle = i < Math.floor(charging * 10) ? color : "#fff2d133";
+      ctx.fillRect(-85 + i * 17.4, 40, 14, 4);
+    }
+    ctx.fillStyle = color;
+    ctx.font = "bold 16px Microsoft YaHei";
+    ctx.textAlign = "center";
+    ctx.fillText(cue === "second" ? "↑ 再跳！" : cue ? "↑ 现在跳！" :
+      charging === 1 ? wormInstruction(attack) : spec.firstCue ? "↑↑  蓄力 · 二段跳" : "↑  蓄力 · 一段跳", 0, 34);
     for (const s of [-1, 1]) {
       ctx.save();
       ctx.translate(s * width, 0);
       ctx.scale(s, 1);
-      ctx.fillStyle = remaining <= spec.cue ? "#8dffee" : "#ffbc54";
+      ctx.fillStyle = color;
       ctx.fill(new Path2D("M0 -10 L19 -30 L29 -30 L11 -10 Z M0 0 L23 0 L23 -6 L0 -6 Z"));
       ctx.restore();
     }
@@ -198,14 +214,23 @@ function drawWormBreach(attack) {
     ctx.beginPath();
     ctx.rect(-95, -rise, 190, rise + 6);
     ctx.clip();
-    ctx.translate(0, 74 - rise);
+    for (let i = 4; i > 0; i--) {
+      const y = 64 - rise + i * 31;
+      if (y > 47) continue;
+      ctx.save();
+      ctx.translate(Math.sin(age / 58 + i * 0.6) * i * 2, y);
+      ctx.rotate(-Math.PI / 2);
+      wormSprite("plate", 0, 0, 96, 137 - i * 6);
+      ctx.restore();
+    }
+    ctx.translate(0, 54 - rise);
     ctx.rotate(-Math.PI / 2);
-    wormSprite("head", 0, 0, 164, 163);
+    wormSprite("head", 0, 0, 119, 140);
   }
   ctx.restore();
   sandSpray(x, 95 + 40 * (1 - charging), 29 + 1.52 * rise, age, opacity);
-  if (!state.tutorial && remaining > 0 && player.onGround) {
-    drawActionPrompt(x + 117, groundY - 136, remaining <= spec.cue ? "↑ 起跳" : "沙下伏击", remaining <= spec.cue);
+  if (!state.tutorial && remaining > 0 && (player.onGround || cue === "second")) {
+    drawActionPrompt(x + 117, groundY - 136, cue ? wormInstruction(attack) : spec.name, !!cue);
   }
 }
 
@@ -355,21 +380,22 @@ function drawCoreImpact(attack, age) {
 }
 
 function drawCoreTarget(attack, x) {
-  const dx = Math.min(84, Math.max(-84, player.x - x));
+  const reach = coreReach(attack);
+  const dx = Math.min(reach, Math.max(-reach, player.x - x));
   const lock = attack.plunge ? smoothStep((player.vy + 12) / 19) : 0;
   const pos = dx * lock;
   const gradient = ctx.createLinearGradient(0, -55, 0, -188);
   gradient.addColorStop(0, "#51ffe87a");
   gradient.addColorStop(1, "#66fffa00");
   ctx.fillStyle = gradient;
-  ctx.fillRect(-80, -188, 160, 130);
+  ctx.fillRect(-reach, -188, reach * 2, 130);
   ctx.fillStyle = "#93ffec";
   ctx.shadowBlur = 10;
   ctx.shadowColor = "#2ffff5";
-  ctx.fillRect(-83, -59, 166, 4);
+  ctx.fillRect(-reach, -59, reach * 2, 4);
   ctx.translate(pos, -57);
   drawWormCrystal(0, Math.sin(state.elapsed / 80) * 3, 22, true);
-  if (attack.plunge && Math.abs(player.x - x) < 130) {
+  if (attack.plunge && Math.abs(player.x - x) < reach + 40) {
     const top = Math.min(0, player.y - wormCoreY);
     const offset = player.x - x - pos;
     ctx.globalAlpha = 0.6;
@@ -426,6 +452,7 @@ function drawSandworm(boss) {
   drawBurrower(boss);
   const attack = boss.attack;
   switch (attack?.type) {
+    case "surge":
     case "eruption": drawWormBreach(attack); break;
     case "rock": drawLavaShot(attack); break;
     case "fins": drawFinWave(attack); break;

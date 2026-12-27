@@ -7,7 +7,7 @@ function updateScore() {
   const now = state.elapsed;
   const shieldText = hasShield() ? ` | 护盾 ${Math.ceil((state.shieldUntil - now) / 1000)}s` : "";
   const next = leaderboardEntries.findLast(e => e.score >= score);
-  const target = !state.developerRun && next && canvas.clientWidth >= 600 ? ` · 距第 ${leaderboardEntries.indexOf(next) + 1} 名 ${next.score - score + 1} 分` : "";
+  const target = !state.developerRun && next && canvas.clientWidth >= 600 ? ` · 距总榜第 ${leaderboardEntries.indexOf(next) + 1} 名 ${next.score - score + 1} 分` : "";
   const label = `${getCurrentSceneTheme().name}  ${distance} m   /   ${score} 分${target}`;
   const streak = state.combo > 1 ? "连收 ×" + state.combo : "最佳 " + state.highScore;
   const dodge = canvas.clientWidth > 560 ? "  ·  惊险！" + state.perfectCount : "";
@@ -382,6 +382,7 @@ function updateCompactStatus() {
   const boss = state.boss?.phase === "drain" ? null : state.boss;
   const scene = getCurrentSceneTheme().id;
   const obstacle = obstacles.find(o => o.challenge && !o.passed && !o.protected && o.x < canvas.width - 28);
+  const storm = stormStatus();
   let name, action, progress, ready = false;
   if (boss) {
     const { attack, hp, pattern, phase } = boss;
@@ -406,6 +407,10 @@ function updateCompactStatus() {
     action = challengeHint(obstacle);
     ready = !!challengeCue(obstacle);
     progress = (canvas.width - obstacle.x) / (canvas.width - player.x + obstacle.w);
+  } else if (storm) {
+    name = storm.title;
+    action = storm.hint;
+    progress = storm.warning ? 1 - storm.progress : storm.progress;
   } else if (state.inSecretRealm || hasLjwDash()) {
     const dream = state.inSecretRealm;
     const length = dream ? secretRealmDistance : ljwDashDistance;
@@ -421,7 +426,7 @@ function updateCompactStatus() {
     progress = 1 - left / sceneLength;
   }
   const [image, label, instruction, meter] = compactStatus.children;
-  const icon = obstacle || state.inSecretRealm || hasLjwDash() ? "" : scene;
+  const icon = storm || obstacle || state.inSecretRealm || hasLjwDash() ? "" : scene;
   if (image.dataset.id !== icon) image.dataset.id = icon;
   if (label.textContent !== name) label.textContent = name;
   if (instruction.textContent !== action) instruction.textContent = action;

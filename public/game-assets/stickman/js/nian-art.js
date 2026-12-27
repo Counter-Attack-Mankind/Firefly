@@ -67,6 +67,7 @@ function drawNianStatus(boss) {
     }
   }
   const line = phase === "retreat" || hp === 0 ? "爆竹驱岁 · 成功" :
+    attack?.missedAt != null ? "继续奔跑，等下一次反击" :
     attack?.type === "drum" ? "跳起接下铲 · 连踩三鼓" :
     attack?.type === "rift" && attack.remaining > 0 ? "等火线合拢 · 看金色箭头起跳" :
     warning ? "吼声预警 · " + attack.spec.name : "接住鞭炮自动回掷 · 命中三次";
@@ -78,19 +79,19 @@ function drawNianStatus(boss) {
 }
 
 function drawWarDrums(attack) {
-  if (attack.biteAt != null) {
-    ctx.globalAlpha = Math.max(0, 1 - (state.elapsed - attack.biteAt) / 340);
+  if (attack.missedAt != null) {
+    ctx.globalAlpha = Math.max(0, 1 - (state.elapsed - attack.missedAt) / 340);
   }
   const ready = drumJumpDue(attack);
   for (let i = 0; i < drums.count; i++) {
     const x = drumX(attack, i);
-    if (x < -95 || x > canvas.width + 95) continue;
+    if (x < -160 || x > canvas.width + 160) continue;
     const active = ready && attack.stomps === i;
     const done = i < attack.stomps;
     const age = state.elapsed - attack.landedAt;
     ctx.save();
     ctx.translate(x, drums.top + 4);
-    ctx.scale(1.14, 1);
+    ctx.scale((drumReach(attack) - 22) / 65, 1);
     ctx.fillStyle = "#290f2866";
     ctx.beginPath();
     ctx.ellipse(0, 49, 76, 7, 0, 0, 2 * Math.PI);
@@ -228,38 +229,10 @@ function drawLionAttack(attack) {
   }
 }
 
-function drawBiteImpact(attack) {
-  const t = (state.elapsed - attack.biteAt - biteContactMs) / 310;
-  if (t < 0 || t >= 1) return;
-  ctx.save();
-  ctx.translate(player.x, player.y - 75);
-  ctx.globalAlpha = 1 - t;
-  ctx.fillStyle = "#ff182435";
-  ctx.fillRect(-player.x, -canvas.height, canvas.width, canvas.height * 2);
-  ctx.shadowBlur = 14;
-  ctx.shadowColor = "#ff1c03";
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.scale(1, side);
-    ctx.translate(0, -52 + 34 * Math.min(1, t * 5));
-    ctx.fillStyle = "#fff3b8";
-    ctx.beginPath();
-    for (let i = -2; i <= 2; i++) {
-      const x = 22 * i, y = -i * i * 3;
-      ctx.moveTo(x - 10, y);
-      ctx.lineTo(x, y + (Math.abs(i) === 1 ? 34 : 16));
-      ctx.lineTo(x + 10, y);
-    }
-    ctx.fill();
-    ctx.restore();
-  }
-  ctx.restore();
-}
-
 function drawFirecracker(attack) {
   const { toss } = attack;
   if (attack.scored) return;
-  if (attack.biteAt != null) return;
+  if (attack.missedAt != null) return;
   const { x, y } = firecrackerPosition(attack);
   if (!toss && (x < 0 || x > canvas.width + 44)) return;
   ctx.save();

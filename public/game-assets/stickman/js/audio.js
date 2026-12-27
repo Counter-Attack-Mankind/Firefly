@@ -8,7 +8,7 @@ let bossLoop = null;
 
 const effectLevels = {
   grid: 0.34, gong: 0.67, wind: 0.58,
-  burst: 0.82, maw: 0.7, crystal: 0.95,
+  tremor: 0.82, burst: 0.82, maw: 0.7, crystal: 0.95,
   launch: 0.48, roar: 0.58, crackers: 0.95,
   "radio-tally": 0.35, "radio-laser": 0.27, "radio-rockets": 0.31, "radio-lost": 0.35,
   "laser-charge": 0.32, "laser-fire": 0.84, "war-drum": 1

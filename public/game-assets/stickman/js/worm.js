@@ -2,17 +2,18 @@
 // leaves the seal intact and the worm dives for another pass.
 const wormSeals = 2;
 const wormAttacks = {
-  eruption: { name: "沙下伏击", lead: 1750, cue: 390, recovery: 890 },
+  eruption: { name: "沙下伏击", lead: 1750, cue: 390, breach: 123, duration: 205, recovery: 890 },
+  surge: { name: "巨口冲天", lead: 1950, firstCue: 505, cue: 320, breach: 217, duration: 285, recovery: 1080 },
   rock: { name: "熔岩吐息", lead: 1650, cue: 510, high: true, flight: 405, recovery: 1190 },
   fins: { name: "刃鳍连潮", lead: 1840, firstCue: 485, cue: 130, recovery: 1420 },
-  core: { name: "晶核反踏", lead: 1980, cue: 655, recovery: 1570 }
+  core: { name: "晶核反踏", lead: 1980, cue: 655, recovery: 975 }
 };
 
 function wormPose(boss) {
   const attack = boss.attack;
   const r = attack?.remaining;
   const t = state.elapsed / 1000;
-  const dive = attack?.type === "eruption"
+  const dive = attack?.spec.breach
     ? smoothStep((1320 - r) / 475) * smoothStep((890 + r) / 420) : 0;
   const charge = attack?.type === "rock"
     ? smoothStep((1540 - r) / 560) * smoothStep((195 + r) / 600) : 0;
@@ -40,8 +41,8 @@ function wormRock(attack) {
 }
 
 function wormBreach(attack) {
-  const age = -attack.remaining / 210;
-  return age > 0 && age < 1 ? Math.sin(age * Math.PI) * 98 : 0;
+  const age = -attack.remaining / attack.spec.duration;
+  return age > 0 && age < 1 ? Math.sin(age * Math.PI) * attack.spec.breach : 0;
 }
 
 function wormFins(attack) {
@@ -57,13 +58,17 @@ function wormFins(attack) {
 }
 
 function wormCoreX(attack) {
-  return player.x + attack.remaining * 0.38;
+  return chaseTargetX(attack);
+}
+
+function coreReach(attack) {
+  return 88 + (attack.pace - 6.6) * 9;
 }
 
 const wormCoreY = playerGroundY - 56;
 
 function wormHitboxes(attack) {
-  if (attack.type === "eruption") {
+  if (attack.spec.breach) {
     const h = wormBreach(attack);
     return h ? [{ x: player.x - 62, y: groundY - h, w: 124, h }] : [];
   }
@@ -84,7 +89,7 @@ function wormCue(attack) {
     if (player.onGround && remaining >= 245) return "now";
     return "";
   }
-  if (type === "fins") {
+  if (spec.firstCue) {
     if (player.onGround && remaining <= spec.firstCue && remaining > 150) return "first";
     if (secondJumpDue(attack) && remaining > -285) return "second";
     return "";
@@ -100,7 +105,7 @@ function updateWorm(attack, previousY) {
     if (player.onGround) attack.plunge = false;
     if (attack.scored || !attack.plunge || previousY > wormCoreY ||
         player.y < wormCoreY || player.vy <= 0 || player.jumpsUsed === 0 ||
-        Math.abs(wormCoreX(attack) - player.x) > 88) return;
+        Math.abs(wormCoreX(attack) - player.x) > coreReach(attack)) return;
     attack.scored = true;
     attack.hitAt = state.elapsed;
     attack.impactOffset = player.x - wormCoreX(attack);
@@ -120,9 +125,16 @@ function updateWorm(attack, previousY) {
     attack.fired = true;
     playChaseEffect("burst", 0.62, 1.35);
   }
-  if (type === "eruption" && remaining <= 0 && !attack.erupted) {
-    attack.erupted = true;
-    playChaseEffect("burst");
+  if (spec.breach) {
+    if (!attack.rumbling && remaining <= 1500) {
+      attack.rumbling = true;
+      playChaseEffect("tremor");
+    }
+    if (!attack.erupted && remaining <= 0) {
+      attack.erupted = true;
+      playChaseEffect("burst", 0.76, spec.firstCue ? 0.78 : 1.08);
+      playChaseEffect("maw", 0.52, spec.firstCue ? 0.9 : 1.24);
+    }
   }
   if (type === "fins" && remaining <= 775 && !attack.rising) {
     attack.rising = true;
@@ -144,11 +156,11 @@ function wormInstruction(attack) {
     return attack.plunge ? "瞄准晶核" : "晶核反踏 ↑↓";
   }
   if (attack.type === "rock" && state.downPressed && r > -150) return "↓ 保持下铲";
-  if (attack.type === "fins" && r > -550) {
+  if (attack.spec.firstCue && r > -550) {
     if (player.jumpsUsed > 1) return "已二连跳";
     if (player.jumpsUsed === 1) return "准备再跳";
     return "准备二段跳";
   }
-  if (r < -210) return "安全通过";
+  if (r < -(attack.spec.duration ?? 210)) return "安全通过";
   return attack.spec.high ? "准备下铲" : player.onGround ? "准备起跳" : "越过虫口";
 }

@@ -3,7 +3,7 @@
 const chasePatterns = {
   city: {
     name: "武装直升机", color: "#70edff",
-    waves: ["rocket", "beam", "salvo", "rocket", "beam", "rocket", "salvo", "beam"]
+    waves: ["rocket", "beam", "salvo", "rocket", "beam", "rocket", "reverse", "beam"]
   },
   maze: {
     name: "年兽", color: "#ffb168",
@@ -12,28 +12,34 @@ const chasePatterns = {
   desert: {
     name: "巨型沙虫", color: "#ffcf68",
     waves: ["eruption", "rock", "core"],
-    enraged: ["fins", "rock", "eruption", "core"],
-    lessons: ["eruption", "rock", "fins", "core"]
+    enraged: ["fins", "rock", "surge", "core"],
+    lessons: ["eruption", "rock", "fins", "surge", "core"]
   }
 };
 const chaseAttacks = {
   rocket: { name: "炮弹", flights: [700], w: rpgHitWidth, h: rpgHitHeight, lead: 1700 },
-  salvo: { name: "贴地双弹", flights: [1140, 1140], jet: 88, w: rpgHitWidth, h: rpgHitHeight, lead: 2140, firstCue: 580, cue: 240 },
+  salvo: { name: "先跳后铲", flights: [525, 525], lanes: [false, true], gap: 710, w: rpgHitWidth, h: rpgHitHeight, lead: 1550 },
+  reverse: { name: "先铲后跳", flights: [525, 525], lanes: [true, false], gap: 570, w: rpgHitWidth, h: rpgHitHeight, lead: 1550 },
   beam: { name: "红外横扫", high: true, beam: true, h: 42, lead: 1450 },
   rift: { name: "踏岁地火", lead: 1850, cue: 420 },
   lion: { name: "焰狮扑击", high: true, lead: 1950, cue: 540 },
-  drum: { name: "三鼓驱年", lead: 3650 },
+  drum: { name: "三鼓驱年", lead: 3100, recovery: 900 },
   ...wormAttacks
 };
 const bossArt = new Image();
 bossArt.src = "art/bosses.png";
+
+// Anchoring targets to the road keeps their motion in sync even as speed increases.
+function chaseTargetX(attack, advanceMs = 0) {
+  return player.x + (attack.spec.lead - advanceMs) * attack.pace * 0.06 - (state.scroll - attack.startScroll);
+}
 
 function startBossWave(boss) {
   const enraged = boss.pattern === chasePatterns.desert && boss.hp === 1;
   const waves = enraged ? boss.pattern.enraged : boss.pattern.waves;
   const type = boss.lessonType || waves[(boss.cleared - (boss.phaseStart ?? 0)) % waves.length];
   const spec = chaseAttacks[type];
-  boss.attack = { type, spec, remaining: spec.lead, hit: false };
+  boss.attack = { type, spec, remaining: spec.lead, hit: false, pace: state.speed, startScroll: state.scroll };
   if (type === "drum") boss.attack.stomps = 0;
   if (type === "beam" && boss.cleared === 1 && !boss.lessonType) playChaseEffect("radio-laser");
   if (boss.pattern === chasePatterns.desert) {
@@ -44,32 +50,44 @@ function startBossWave(boss) {
   else playTone(spec.high ? 620 : 260, 150, "triangle", 0.07, spec.high ? 320 : 520);
 }
 
-function missileHeight(type, lane) {
-  if (type === "rocket") return groundY - 18;
-  return groundY - 19 - lane * (rpgHitHeight + 7);
+function missileHeight(spec, lane) {
+  return groundY - (spec.lanes?.[lane] ? 100 : 18);
+}
+
+function missileTime(attack, lane) {
+  return attack.remaining + (attack.spec.gap || 0) * lane;
+}
+
+function volleyCue(attack) {
+  const lane = attack.remaining < -115 ? 1 : 0;
+  const high = attack.spec.lanes[lane];
+  const time = missileTime(attack, lane);
+  if (time < -100 || time > (high ? 435 : 415)) return "";
+  if (high) return state.downPressed ? "" : "slide";
+  return player.onGround ? "now" : "";
 }
 
 function launchMissiles(attack) {
   attack.spec.flights.forEach((flight, lane) => {
-    if (attack.remaining > flight || attack.origins?.[lane]) return;
+    if (missileTime(attack, lane) > flight || attack.origins?.[lane]) return;
     const heli = helicopterPose();
     const origin = { x: heli.x + 88, y: heli.y - 17 - lane * 39 };
     // Immutable origins keep the tutorial rewind snapshots independent.
     attack.origins = [...(attack.origins || []), origin];
-    if (lane === 0) {
-      playChaseEffect("launch");
-      if (attack.type === "salvo" && state.boss.cleared === 2 && !state.boss.lessonType) playChaseEffect("radio-rockets");
+    playChaseEffect("launch");
+    if (!lane && attack.type === "salvo" && state.boss.cleared === 2 && !state.boss.lessonType) {
+      playChaseEffect("radio-rockets");
     }
   });
 }
 
 function missileBoxes(attack) {
-  const { spec, remaining, type } = attack;
+  const { spec } = attack;
   return (attack.origins || []).map((origin, lane) => {
-    const t = 1 - remaining / spec.flights[lane];
+    const t = 1 - missileTime(attack, lane) / spec.flights[lane];
     const u = Math.max(0, 1 - t / 0.55);
     const distance = origin.x - player.x;
-    const target = missileHeight(type, lane);
+    const target = missileHeight(spec, lane);
     const drop = target - origin.y;
     return {
       x: origin.x - distance * t - spec.w / 2,
@@ -90,17 +108,13 @@ function secondJumpDue(attack) {
 function bossActionCue(attack) {
   if (!attack || attack.hit) return "";
   if (state.boss.pattern === chasePatterns.desert) return wormCue(attack);
+  if (attack.spec.lanes) return volleyCue(attack);
   if (attack.remaining <= 0) return "";
   const { type, spec: { high: slide } } = attack;
   if (type === "drum") {
-    if (attack.biteAt != null || attack.stomps === drums.count) return "";
-    if (!player.onGround && !attack.plunge) return "plunge";
+    if (attack.missedAt != null || attack.stomps === drums.count) return "";
+    if (player.jumpsUsed > 0 && !attack.plunge) return "plunge";
     return drumJumpDue(attack) ? "now" : "";
-  }
-  if (type === "salvo") {
-    if (player.jumpsUsed === 0 && attack.remaining <= attack.spec.firstCue && attack.remaining > 235) return "first";
-    if (secondJumpDue(attack)) return "second";
-    return "";
   }
   if (slide ? state.downPressed : !player.onGround) return "";
   return attack.remaining <= (attack.spec.cue ?? (slide ? 320 : 385)) ? "now" : "";
@@ -108,14 +122,7 @@ function bossActionCue(attack) {
 
 function bossHitboxes(attack) {
   if (!attack) return [];
-  if (attack.spec.flights) {
-    const boxes = missileBoxes(attack);
-    if (!attack.spec.jet) return boxes;
-    // Only the visible hot core behind the paired casings can burn the runner.
-    return boxes.concat(boxes.map(box => ({
-      x: box.x + box.w, y: box.y + 8, w: attack.spec.jet, h: box.h - 16
-    })));
-  }
+  if (attack.spec.flights) return missileBoxes(attack);
   if (state.boss.pattern === chasePatterns.maze) return nianHitboxes(attack);
   if (state.boss.pattern === chasePatterns.desert) return wormHitboxes(attack);
   if (attack.remaining > 0 || attack.remaining <= -195) return [];
@@ -178,7 +185,6 @@ function updateBossChase(deltaMs, previousY) {
   attack.remaining -= deltaMs;
   if (attack.type === "drum") {
     updateDrums(attack, previousY);
-    if (attack.biteAt != null) return;
   }
   if (attack.type === "beam") {
     if (attack.remaining <= 940 && !attack.charging) {
@@ -190,7 +196,14 @@ function updateBossChase(deltaMs, previousY) {
       playChaseEffect("laser-fire");
     }
   }
-  if (attack.spec.flights) launchMissiles(attack);
+  if (attack.spec.flights) {
+    launchMissiles(attack);
+    // After the first missile clears the player, a shield hit cannot mask the second.
+    if (attack.spec.lanes && attack.remaining < -115 && !attack.following) {
+      attack.following = true;
+      attack.hit = false;
+    }
+  }
   const nian = boss.pattern === chasePatterns.maze;
   const worm = boss.pattern === chasePatterns.desert;
   if (worm) updateWorm(attack, previousY);
@@ -221,7 +234,11 @@ function updateBossChase(deltaMs, previousY) {
     playTone(128, 480, "triangle", 0.18, 32);
     playTone(286, 205, "sawtooth", 0.045, 48);
   }
-  const recovery = attack.spec.recovery ?? (attack.type === "drum" ? 1950 : nian ? 1250 : 500);
+  if (attack.following && !attack.followCue && volleyCue(attack)) {
+    attack.followCue = true;
+    playTone(880, 90, "sine", 0.07, 1340);
+  }
+  const recovery = attack.spec.recovery ?? (nian ? 1250 : 500);
   if (attack.remaining > -recovery) return;
   if (attack.spec.flights && boxes.some(box => box.x + box.w > -60)) return;
   if ((nian || attack.type === "core") && boss.lessonType && !attack.scored) {
@@ -256,8 +273,8 @@ function drawBossAttack(attack) {
     const boxes = missileBoxes(attack);
     spec.flights.forEach((_, lane) => {
       const box = boxes[lane];
-      if (!box) drawCannonWarning(missileHeight(type, lane));
-      else drawRocket(box.x + box.w / 2, box.y + box.h / 2, box.pitch, spec.jet);
+      if (!box && (!lane || missileTime(attack, lane) <= 950)) drawCannonWarning(missileHeight(spec, lane));
+      else if (box) drawRocket(box.x + box.w / 2, box.y + box.h / 2, box.pitch, !!spec.lanes);
     });
     return;
   }
@@ -266,17 +283,22 @@ function drawBossAttack(attack) {
 }
 
 function helicopterInstruction({ phase, attack }) {
-  const double = attack?.type === "salvo";
-  const urgent = attack && attack.remaining <= (attack.spec.firstCue ?? 420);
-  let action = attack?.spec.high ? "↓ 下铲" : "↑ 跳跃";
-  if (double) {
-    if (player.jumpsUsed >= 2) action = "已二连跳";
-    else if (player.jumpsUsed === 1) action = secondJumpDue(attack) ? "↑ 再跳" : "准备再跳";
-    else action = "↑ 起跳";
+  if (phase === "intro") return "追逐开始";
+  if (phase === "retreat") return "逃脱成功";
+  if (!attack) return "准备";
+  const { spec, remaining } = attack;
+  if (spec.lanes) {
+    const lane = remaining < -115 ? 1 : 0;
+    const high = spec.lanes[lane];
+    if (missileTime(attack, lane) < -100) return "通过";
+    if (volleyCue(attack)) return high ? "↓ 立刻下铲" : "↑ 现在跳";
+    if (high && state.downPressed) return "↓ 保持下铲";
+    if (!high && !player.onGround) return lane ? "跃过导弹" : "准备下铲";
+    return spec.name + (spec.lanes[0] ? " ↓↑" : " ↑↓");
   }
-  return phase === "intro" ? "追逐开始" : phase === "retreat" ? "逃脱成功" :
-    !attack ? "准备" : urgent ? (attack.remaining < (double ? -450 : -195) ? "通过" : action) :
-      attack.spec.name + (double ? " ↑↑" : attack.spec.high ? "  ↓" : "  ↑");
+  if (remaining < -195) return "通过";
+  if (remaining <= 420) return spec.high ? "↓ 下铲" : "↑ 跳跃";
+  return spec.name + (spec.high ? "  ↓" : "  ↑");
 }
 
 function drawBossStatus() {
@@ -310,7 +332,7 @@ function drawBossStatus() {
   ctx.fillStyle = "#ffffff30";
   ctx.fillRect(33, 121, 286, 4);
   ctx.fillStyle = accent;
-  const ratio = attack ? 1 - Math.max(0, attack.remaining / attack.spec.lead) : phase === "retreat" ? 1 : 0;
+  const ratio = attack ? 1 - Math.max(0, missileTime(attack, 1) / (attack.spec.lead + (attack.spec.gap || 0))) : phase === "retreat" ? 1 : 0;
   ctx.fillRect(33, 121, 286 * ratio, 4);
   ctx.restore();
 }
