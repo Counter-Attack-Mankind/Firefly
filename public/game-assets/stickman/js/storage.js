@@ -1,4 +1,20 @@
-﻿function loadHighScore() {
+﻿function readPreference(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function savePreference(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Preferences are optional when storage is disabled.
+  }
+}
+
+function loadHighScore() {
   try {
     const raw = Number.parseInt(localStorage.getItem(highScoreKey) || "0", 10);
     if (Number.isNaN(raw) || raw < 0) {

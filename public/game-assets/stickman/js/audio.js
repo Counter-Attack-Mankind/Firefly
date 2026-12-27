@@ -1,4 +1,75 @@
-﻿let losePlayed = false; // 防止一帧内多次触发
+const voices = new Set();
+const chaseSounds = {
+  city: new Audio("audio/rotor.mp3"),
+  maze: new Audio("audio/hooves.mp3"),
+  desert: new Audio("audio/sandrun.mp3")
+};
+let bossLoop = null;
+
+const effectLevels = {
+  grid: 0.34, gong: 0.67, wind: 0.58,
+  burst: 0.82, maw: 0.7, crystal: 0.95,
+  launch: 0.48, roar: 0.58, crackers: 0.95,
+  "radio-tally": 0.35, "radio-laser": 0.27, "radio-rockets": 0.31, "radio-lost": 0.35,
+  "laser-charge": 0.32, "laser-fire": 0.84, "war-drum": 1
+};
+const chaseEffects = Object.fromEntries(Object.keys(effectLevels).map(name =>
+  [name, new Audio("audio/" + name + ".mp3")]));
+
+function playChaseEffect(name, volume = effectLevels[name], rate = 1) {
+  const sound = chaseEffects[name].cloneNode();
+  sound.muted = muted;
+  sound.volume = volume;
+  sound.preservesPitch = false;
+  sound.playbackRate = rate;
+  voices.add(sound);
+  sound.onended = sound.onerror = () => voices.delete(sound);
+  sound.play().catch(() => voices.delete(sound));
+}
+
+function setBossAudio(scene) {
+  const next = chaseSounds[scene] ?? null;
+  if (bossLoop === next) return;
+  if (bossLoop) {
+    bossLoop.resumeOnPlay = false;
+    bossLoop.pause();
+  }
+  bossLoop = next;
+  if (!next) return;
+  next.loop = true;
+  next.currentTime = 0;
+  next.volume = { city: 0.38, maze: 0.52, desert: 0.28 }[scene];
+  next.play().catch(() => {});
+}
+
+const soundButton = document.getElementById("soundButton");
+let muted = readPreference("stickman_muted") === "1";
+function syncSound() {
+  for (const sound of [bgmAudio, dreamAudio, alarmAudio, ...Object.values(chaseSounds), ...voices]) sound.muted = muted;
+  soundButton.textContent = muted ? "静音" : "声音开";
+  soundButton.setAttribute("aria-pressed", String(!muted));
+}
+syncSound();
+soundButton.addEventListener("click", () => {
+  muted = !muted;
+  savePreference("stickman_muted", muted ? "1" : "0");
+  syncSound();
+  unlockAudio();
+  playTone(680, 105, "sine", 0.045, 920);
+});
+
+function pauseRunAudio(paused) {
+  for (const sound of [bgmAudio, dreamAudio, alarmAudio, ...Object.values(chaseSounds), ...voices]) {
+    if (paused) {
+      sound.resumeOnPlay = !sound.paused;
+      sound.pause();
+    } else if (sound.resumeOnPlay) {
+      sound.play().catch(() => {});
+    }
+  }
+}
+
+let losePlayed = false; // 防止一帧内多次触发
 let lastShieldAudioAt = 0;
 let bgmStarted = false;
 
@@ -22,11 +93,15 @@ function playAudioWithFallback(sources, volume, label) {
       return;
     }
     const audio = new Audio(queue[index]);
+    audio.muted = muted;
+    voices.add(audio);
+    audio.onended = () => voices.delete(audio);
     let advanced = false;
     const tryNext = () => {
       if (advanced) {
         return;
       }
+      voices.delete(audio);
       advanced = true;
       tryPlay(index + 1);
     };
@@ -109,7 +184,7 @@ function unlockAudio() {
 }
 
 function playTone(freq, durationMs, type = "sine", volume = 0.08, slideTo = null) {
-  if (!audioCtx || !audioUnlocked) {
+  if (muted || !audioCtx || !audioUnlocked) {
     return;
   }
   const now = audioCtx.currentTime;
@@ -127,6 +202,16 @@ function playTone(freq, durationMs, type = "sine", volume = 0.08, slideTo = null
   gain.connect(audioCtx.destination);
   osc.start(now);
   osc.stop(now + durationMs / 1000 + 0.02);
+}
+
+function playDrumHit(beat) {
+  playChaseEffect("war-drum", [0, 0.44, 0.68, 1][beat], [1, 1.13, 1, 0.88][beat]);
+  // A midrange drum mode carries the impact on small phone speakers.
+  playTone(278, 240 + 80 * beat, "sine", 0.045 * beat, 168);
+  if (beat === 3) {
+    playTone(150, 810, "sine", 0.23, 51);
+    playTone(960, 125, "triangle", 0.14, 170);
+  }
 }
 
 function playJumpSound(doubleJump) {
@@ -153,8 +238,9 @@ function playGameOverSound() {
 }
 
 function playCoinSound() {
-  playTone(640, 70, "square", 0.05, 840);
-  setTimeout(() => playTone(980, 90, "triangle", 0.06, 1220), 40);
+  const pitch = 620 + (state.combo % 10) * 45;
+  playTone(pitch, 100, "sine", 0.064, pitch * 1.35);
+  if (state.combo % 10 === 0) playTone(420, 285, "triangle", 0.07, 1600);
 }
 
 function playCannonWarningSound() {

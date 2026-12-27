@@ -2,7 +2,7 @@
   if (!player.onGround || player.slideBlend <= 0.45 || !state.running) return;
 
   const baseX = player.x - 18;
-  const baseY = groundY - 4;
+  const baseY = player.y;
 
   const count = 2 + Math.floor(Math.random() * 2);
   for (let i = 0; i < count; i++) {
@@ -25,7 +25,7 @@ function spawnSlideSparks() {
   if (Math.random() > 0.35) return;
 
   const baseX = player.x + 8;
-  const baseY = groundY - 2;
+  const baseY = player.y + 2;
 
   const count = 1 + Math.floor(Math.random() * 2);
   for (let i = 0; i < count; i++) {
@@ -49,7 +49,7 @@ function spawnSkidMark() {
 
   state.skidMarks.push({
     x: player.x - 6,
-    y: groundY + 1,
+    y: player.y + 5,
     w: 10 + Math.random() * 10,
     h: 2 + Math.random() * 1.5,
     life: 1,

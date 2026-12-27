@@ -1,0 +1,273 @@
+// Run with node scripts/stickman-smoke.mjs. No browser or network required.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+
+const base = new URL("../public/game-assets/stickman/", import.meta.url);
+const html = readFileSync(new URL("index.html", base), "utf8");
+const noop = () => {};
+const game = createContext({
+	document: {
+		body: { classList: { toggle: noop } },
+		getElementById: () => ({ height: 420, width: 960, getContext: noop }),
+	},
+	Audio: class { pause() {} },
+	Image: class {},
+	Path2D: class {},
+	voices: new Set(),
+	performance,
+	loadHighScore: () => 0,
+});
+
+// Keep the shipped physics, obstacle generator, hit boxes and action code.
+// The harness replaces only page, storage, rendering and audio dependencies.
+for (const name of [
+	"saveHighScore", "updateScore", "updateSecretProgressBar", "flashRunner",
+	"playTone", "playCoinSound", "playJumpSound", "playShieldBreakSound",
+	"playShieldPickupSound", "playBgm", "stopBgm", "playLoseAudio",
+	"playCannonWarningSound", "playGameOverSound", "playChaseEffect",
+	"playDrumHit", "setBossAudio", "playShieldAudio", "playSkillAudio",
+]) game[name] = noop;
+const scripts = [...html.matchAll(/<script src="\.\/js\/([\w-]+)\.js/g)];
+for (const [, name] of scripts) {
+	const source = readFileSync(new URL("js/" + name + ".js", base), "utf8");
+	if (["storage", "audio", "app", "developer", "leaderboard", "pause", "render", "skyline",
+		"course-art", "nian-art", "worm-art", "challenge-art"].includes(name)) continue;
+	runInContext(source, game, { filename: name + ".js" });
+}
+const {
+	state, player, lessons, obstacles, cliffs, roads, cannonballs, runnerLooks, sceneThemes,
+} = runInContext(`
+	let seed = 913;
+	Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+	function getCurrentSceneTheme() { return sceneThemes[state.sceneIndex]; }
+	function getCurrentCharacterConfig() { return characterConfigs[state.characterId]; }
+	function returnToMainMenu() { state.running = false; state.tutorial = null; }
+	({ state, player, lessons, obstacles, cliffs, roads, cannonballs, runnerLooks, sceneThemes })
+`, game);
+const step = () => game.update(1000 / 60);
+const sceneIndex = (id) => sceneThemes.findIndex((s) => s.id === id);
+function reset(scene = "city", speed = 6.6) {
+	game.resetGame();
+	state.sceneIndex = sceneIndex(scene);
+	state.nextSceneIndex = game.pickNextSceneIndex(state.sceneIndex);
+	state.speed = speed;
+	state.obstacleInterval = Infinity;
+}
+
+function respond(cue, slide = false) {
+	if (cue === "plunge") {
+		// A short tap can start and end between consecutive frames.
+		game.queuePlunge();
+	} else if (slide || cue === "slide") {
+		state.downPressed = true;
+	} else {
+		state.downPressed = false;
+		game.jump();
+	}
+}
+
+for (const [id, look] of Object.entries(runnerLooks)) {
+	state.characterId = id;
+	reset();
+	game.startLesson(0);
+	const completed = new Set();
+	for (let i = 0; state.tutorial && i < 12000; i++) {
+		const practice = state.tutorial;
+		const cue = game.lessonCue();
+		if (!practice.feedback && cue) respond(cue, practice.lesson.slide);
+		const scroll = state.scroll;
+		const moving = practice.feedback === "pass";
+		step();
+		assert.notEqual(practice.feedback, "retry", id + " " + practice.lesson.name);
+		if (practice.feedback === "pass") completed.add(practice.index);
+		if (moving && state.tutorial) assert.ok(state.scroll > scroll, "lesson handoff stalled");
+	}
+	assert.equal(completed.size, lessons.length);
+	assert.equal(state.tutorial, null);
+	assert.equal(state.score, 0);
+
+	// A fully folded knee or ankle must not flip to the other side of the hip.
+	let previous;
+	for (let i = 0; i <= 400; i++) {
+		const u = i / 400;
+		const hip = -look.hip + Math.sin(u * 4 * Math.PI) * look.bounce;
+		const pose = game.runnerLegPose(look, u, 1, hip, false, false, 0, 0);
+		if (previous) assert.ok(Math.hypot(pose.knee[0] - previous[0], pose.knee[1] - previous[1]) < 1.5, id);
+		previous = pose.knee;
+	}
+	reset();
+	previous = null;
+	for (let i = 0; i < 90; i++) {
+		if (i === 0 || i === 20) game.jump();
+		step();
+		if (player.onGround) break;
+		const tuck = Math.min(1, Math.max(0, (200 - player.y) / 68));
+		const pose = game.runnerLegPose(look, 0, 1, -look.hip + 19 * tuck,
+			true, false, tuck, Math.tanh(player.vy / 7));
+		if (previous) assert.ok(Math.hypot(pose.knee[0] - previous[0], pose.knee[1] - previous[1]) < 9, id);
+		previous = pose.knee;
+	}
+}
+console.log(Object.keys(runnerLooks).length, "runners passed all", lessons.length, "lessons and pose checks");
+
+// Fast first inputs followed by slower second inputs (and the reverse) should
+// work. Check both ends independently, including a short tap for the stomp.
+for (const type of ["fins", "salvo", "core", "wind"]) {
+	const index = lessons.findIndex((lesson) => lesson.type === type);
+	for (const delays of [[0, 12], [12, 0], [18, 0], [18, 18]]) {
+		reset();
+		game.startLesson(index);
+		const practice = state.tutorial;
+		let pending;
+		let inputs = 0;
+		for (let i = 0; i < 410 && !practice.feedback; i++) {
+			const cue = game.lessonCue();
+			if (cue && inputs < delays.length) pending ??= { cue, at: i + delays[inputs] };
+			if (i === pending?.at) {
+				respond(pending.cue);
+				pending = null;
+				inputs++;
+			}
+			step();
+		}
+		assert.equal(inputs, 2);
+		assert.equal(practice.feedback, "pass", type + " " + delays);
+		if (type === "wind") assert.ok(practice.target.windAt);
+	}
+}
+reset();
+game.startLesson(lessons.findIndex((lesson) => lesson.type === "core"));
+const core = state.tutorial;
+for (let i = 0; i < 90 && !state.boss.attack; i++) step();
+game.jump();
+assert.equal(game.lessonCue(), "");
+game.queuePlunge();
+for (let i = 0; i < 90 && !player.onGround; i++) step();
+assert.equal(state.boss.attack.plunge, false);
+for (let i = 0; i < 120 && !game.lessonCue(); i++) step();
+assert.equal(game.lessonCue(), "now");
+game.jump();
+for (let i = 0; i < 180 && !core.feedback; i++) step();
+assert.equal(core.feedback, "retry", "a previous landing must clear a queued stomp");
+console.log("Second jump cues and early stomp recovery passed");
+
+for (const lesson of lessons.filter((l) => l.challenge || (l.scene === "desert" && l.boss))) {
+	reset();
+	const index = lessons.indexOf(lesson);
+	game.startLesson(index);
+	const original = state.tutorial;
+	for (let i = 0; i < 490 && !original.feedback; i++) step();
+	assert.equal(original.feedback, "retry", lesson.type);
+	for (let i = 0; i < 90 && state.tutorial === original; i++) step();
+	assert.notEqual(state.tutorial, original);
+	assert.equal(state.tutorial.index, index);
+	assert.equal(state.tutorial.feedback, "");
+	assert.equal(state.tutorial.target?.openedAt ?? null, null);
+	if (lesson.boss) assert.equal(state.boss.hp, 1);
+}
+
+// An incoming shot must keep its warning time and leave a recovery window
+// before another jump, no matter which obstacle was queued first.
+for (const speed of [6.6, 10, 13.5]) {
+	reset("city", speed);
+	const arrival = 60 + (1160 - player.x) / (speed + 10);
+	const block = { type: "block", x: player.x + speed * arrival, w: 56, y: 294, h: 54 };
+	obstacles.push(block);
+	assert.equal(game.addCannonball(), false);
+	assert.equal(state.nextCannonHigh, false);
+	obstacles.pop();
+	assert.equal(game.addCannonball(), true);
+	game.addPlannedObstacle(block);
+	assert.equal(obstacles.length, 0);
+	assert.equal(cannonballs.length, 1);
+}
+
+for (const scene of ["city", "maze", "desert"]) {
+	for (const speed of [6.6, 9, 13.5]) {
+		for (const highFirst of scene === "city" ? [true, false] : [false]) {
+			for (const delay of [0, 5, 11, 16]) {
+				reset(scene, speed);
+				const o = game.spawnChallenge(scene, 972, highFirst);
+				let pending;
+				for (let i = 0; state.running && !o.passed && i < 300; i++) {
+					const cue = game.challengeCue(o);
+					if (cue) pending ??= { cue, at: i + delay };
+					if (i === pending?.at) {
+						respond(pending.cue);
+						pending = null;
+					}
+					step();
+				}
+				assert.ok(o.passed && state.running, [scene, speed, delay].join("/"));
+				if (scene === "desert") assert.ok(o.windAt);
+				if (scene === "maze") assert.ok(o.openedAt);
+			}
+		}
+
+		// Inspect the full queue with immunity so unrelated hazards don't end the run.
+		reset(scene, speed);
+		state.distance = 650;
+		state.nextSceneDistance = 1250;
+		state.nextChallengeDistance = 715;
+		state.obstacleInterval = 1060;
+		state.wdReviveInvincibleUntil = 1e8;
+		for (let i = 0; i < 4500 && !state.boss; i++) {
+			step();
+			const o = obstacles.find((item) => item.challenge);
+			if (!o) continue;
+			assert.equal(cannonballs.length, 0);
+			assert.ok(state.elapsed >= state.sandstormUntil);
+			for (const item of [...obstacles, ...roads, ...cliffs]) {
+				if (o === item) continue;
+				const gap = Math.max(o.x - item.x - item.w, item.x - o.x - o.w);
+				assert.ok(gap > state.speed * 34, "unsafe challenge spacing");
+			}
+		}
+		assert.ok(state.boss && state.challengeCount >= 2);
+	}
+}
+console.log("Rewinds, alternating gates, gong, wind and course spacing passed");
+
+for (const speed of [6.6, 13.5]) {
+	for (const delay of [0, 8, 18]) {
+		for (const missFirst of [true, false]) {
+			reset("desert", speed);
+			state.nextSceneDistance = 0;
+			let seals = 2;
+			let last;
+			let pending;
+			const sequence = [];
+			for (let i = 0; i < 4200 && state.sceneIndex === sceneIndex("desert"); i++) {
+				const attack = state.boss?.attack;
+				if (last !== attack) {
+					pending = null;
+					state.downPressed = false;
+					if (attack) sequence.push(attack.type);
+					last = attack;
+				}
+				const skip = missFirst && attack?.type === "core" && sequence.length === 3;
+				const cue = game.bossActionCue(attack);
+				if (!skip && cue) pending ??= { cue, at: i + delay };
+				if (i === pending?.at) {
+					respond(pending.cue, attack.spec.high);
+					pending = null;
+				}
+				const scored = attack?.scored;
+				step();
+				assert.ok(state.running, "worm failed on " + attack?.type);
+				if (!scored && attack?.scored) seals--;
+				if (state.boss) assert.equal(state.boss.hp, seals);
+				if (seals) assert.equal(state.bossEscapes, 0);
+			}
+			const first = ["eruption", "rock", "core"];
+			assert.deepEqual(sequence, [
+				...first, ...(missFirst ? first : []), "fins", "rock", "eruption", "core",
+			]);
+			assert.equal(seals, 0);
+			assert.equal(state.bossEscapes, 1);
+			assert.equal(state.sceneIndex, sceneIndex("city"));
+		}
+	}
+}
+console.log("Worm phase changes, missed cores, delayed inputs and escape passed");

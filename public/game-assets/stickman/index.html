@@ -4,63 +4,40 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>火柴人2D跑酷</title>
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./style.css?v=dune5" />
   </head>
   <body>
     <main class="page-layout">
-      <aside class="debug-tools" aria-label="调试工具">
-        <div class="debug-tools-title">调试工具</div>
-        <button
-          id="debugDistanceButton"
-          class="debug-distance-button"
-          type="button"
-          aria-pressed="false"
-          title="显示相邻障碍物距离"
-        >
-          DEBUG
-        </button>
-        <button
-          id="mobileControlsButton"
-          class="mobile-controls-button"
-          type="button"
-          aria-pressed="false"
-          title="手机端横屏游玩"
-        >
-          手机端
-        </button>
-      </aside>
       <section class="play-area">
         <div class="game-stage">
           <canvas id="gameCanvas" width="960" height="420"></canvas>
-          <div id="entryPrompt" class="entry-prompt">
+          <div id="entryPrompt" class="entry-prompt is-hidden">
             <div class="entry-prompt-panel">
-              <div class="entry-prompt-title">如您是手机，请切换全屏模式游玩更佳（PC端请忽略）！</div>
+              <div class="entry-prompt-title">选择显示模式</div>
               <div class="entry-prompt-actions">
                 <button id="entryDesktopFullscreenButton" type="button">电脑全屏</button>
                 <button id="entryFullscreenButton" type="button">手机全屏</button>
-                <button id="entryIgnoreButton" type="button">忽略</button>
+                <button id="entryIgnoreButton" type="button">返回</button>
               </div>
             </div>
           </div>
           <div id="characterSelect" class="character-select">
             <div class="character-select-panel">
               <div class="character-select-header">
-                <button id="characterBackButton" class="character-back-button" type="button">返回页面设置</button>
-                <div class="character-select-title">选择角色</div>
+                <button id="characterBackButton" class="character-back-button" type="button">全屏设置</button>
+                <div class="character-select-title"><b>疾速天际</b> <small>SKYLINE RUN</small>
+                  <button id="practiceButton" type="button">教学模式</button>
+                  <button id="developerButton" type="button" title="开发者模式 (F2)">开发者模式</button>
+                </div>
               </div>
               <div class="character-select-main">
                 <section class="character-preview-card" aria-label="角色预览">
                   <div class="character-runner-preview" aria-hidden="true">
-                    <span class="preview-shadow"></span>
-                    <canvas id="characterPreviewCanvas" class="character-preview-canvas" width="260" height="190"></canvas>
-                    <span class="preview-head-wrap">
-                      <img id="characterPreviewImage" src="character/lsj/lsj.png" alt="" />
-                    </span>
-                    <span class="preview-body"></span>
-                    <span class="preview-arm preview-arm-front"></span>
-                    <span class="preview-arm preview-arm-back"></span>
-                    <span class="preview-leg preview-leg-front"></span>
-                    <span class="preview-leg preview-leg-back"></span>
+                    <canvas id="characterPreviewCanvas" class="character-preview-canvas" width="520" height="380"></canvas>
+                  </div>
+                  <div class="preview-actions" role="group" aria-label="试动作">
+                    <button type="button" data-pose="jump" title="预览连跳">↑ 连跳</button>
+                    <button type="button" data-pose="slide" title="预览下铲">↓ 下铲</button>
                   </div>
                   <div class="character-preview-copy">
                     <div id="characterPreviewName" class="character-preview-name">LSJ</div>
@@ -68,10 +45,7 @@
                   </div>
                 </section>
                 <section class="character-picker-card" aria-label="角色列表">
-                  <button id="characterPrevPageButton" class="character-page-button character-page-button-prev" type="button" aria-label="上一页">‹</button>
                   <div id="characterOptions" class="character-options"></div>
-                  <button id="characterNextPageButton" class="character-page-button character-page-button-next" type="button" aria-label="下一页">›</button>
-                  <div id="characterPageText" class="character-page-text">1 / 1</div>
                 </section>
               </div>
               <div class="character-select-footer">
@@ -79,9 +53,66 @@
                   <div id="characterSkillTitle" class="character-skill-title">秘境能量</div>
                   <p id="characterSkillDescription" class="character-skill-description"></p>
                 </div>
-                <button id="characterStartButton" class="character-start-button" type="button">进入游戏</button>
+                <button id="characterStartButton" class="character-start-button" type="button">开始奔跑  →</button>
               </div>
             </div>
+          </div>
+          <button id="soundButton" type="button" aria-label="声音">声音</button>
+          <button id="mobileControlsButton" type="button">触控</button>
+          <button id="debugDistanceButton" type="button" hidden>DEBUG</button>
+          <button id="testMenuButton" type="button" title="切换测试场景 (F2)" hidden>测试菜单</button>
+          <dialog id="developerMenu" aria-labelledby="developerHeading">
+            <header>
+              <h2 id="developerHeading">开发者模式</h2>
+              <span id="testCharacter"></span>
+              <label class="test-speed">
+                <span>起跑速度</span>
+                <select id="testSpeed" aria-label="测试起跑速度" title="每个物理帧前进的像素数">
+                  <option value="6.6">初速 6.6</option>
+                  <option value="10">快速 10</option>
+                  <option value="13.5">极速 13.5</option>
+                </select>
+              </label>
+              <button id="closeDeveloper" aria-label="关闭" type="button">×</button>
+            </header>
+            <p id="testNotice"></p>
+            <h3>地图起点</h3>
+            <div id="testMaps" class="test-grid"></div>
+            <h3>BOSS 追逐战</h3>
+            <div id="testBosses" class="test-grid"></div>
+            <h3>机关挑战</h3>
+            <div id="testChallenges" class="test-grid"></div>
+            <footer>
+              <label><input type="checkbox" id="testBoxes" /> 显示碰撞框</label>
+              <button id="exitTest" type="button" hidden>返回选角</button>
+              <button id="repeatTest" type="button" hidden>重新测试</button>
+            </footer>
+          </dialog>
+          <dialog id="pauseMenu" aria-label="游戏暂停">
+            <section id="pauseChoices">
+              <div id="pauseContext"></div>
+              <h2>已暂停</h2>
+              <div class="pause-actions">
+                <button type="button" id="resumeButton" autofocus>继续游戏</button>
+                <button type="button" id="homeButton">返回主页面</button>
+              </div>
+              <p>继续前倒计时 3 秒 · 返回将结束本局</p>
+            </section>
+            <section id="resumeCountdown" tabindex="-1" hidden>
+              <output id="resumeNumber" aria-live="polite">3</output>
+              <button type="button" id="cancelResume">重新暂停</button>
+            </section>
+          </dialog>
+          <div class="tutorial-panel">
+            <div>
+              <div id="lessonName"></div>
+              <strong id="lessonHint" role="status"></strong>
+            </div>
+            <button type="button" id="skipLesson">退出教学</button>
+          </div>
+          <div id="compactStatus">
+            <span class="test-portrait" aria-hidden="true"></span>
+            <b></b><strong></strong><i></i>
           </div>
           <div class="hud">
             <div id="score">分数: 0 | 最高分: 0</div>
@@ -93,7 +124,7 @@
             <div class="secret-progress-body">
               <div class="secret-progress-topline">
                 <span>秘境能量</span>
-                <span id="secretProgressText">0 / 400</span>
+                <span id="secretProgressText">0 / 250</span>
               </div>
               <div class="secret-progress-track">
                 <div id="secretProgressFill" class="secret-progress-fill"></div>
@@ -132,8 +163,9 @@
           </div>
           <div id="settlementOverlay" class="settlement-overlay" aria-hidden="true">
             <div class="settlement-panel" role="dialog" aria-modal="true" aria-labelledby="settlementTitle">
-              <div id="settlementTitle" class="settlement-title">恭喜您！</div>
+              <div id="settlementTitle" class="settlement-title">本局战报</div>
               <div id="settlementScore" class="settlement-score">您的得分为 0</div>
+              <div id="runStats"></div>
               <p id="settlementMessage" class="settlement-message"></p>
               <form id="settlementForm" class="settlement-form">
                 <label for="settlementNameInput">请输入名称</label>
@@ -142,25 +174,42 @@
                   <button id="settlementSubmitButton" type="submit">记录排行</button>
                 </div>
               </form>
-              <button id="settlementRestartButton" class="settlement-restart-button" type="button">再来一局</button>
+              <button id="settlementRestartButton" class="settlement-restart-button" type="button">更换角色</button>
+              <button id="retryButton" type="button">再来一局</button>
             </div>
           </div>
         </div>
         <div class="tips">
-          空格 / W / ↑ / 点击跳跃（支持二段跳），S / ↓ 可空中速降/地面下铲，收集金币满400按E可开技能进入秘境
+          <span>空格 / 点击 · 连跳</span><span>↓ / S · 滑铲 / 速降</span><span>E · 技能</span><span>Esc / P · 暂停</span><span>R · 重开</span><span>每连收 10 枚加分 · 极限闪避 +50</span>
         </div>
       </section>
     </main>
-    <script src="./js/config.js"></script>
-    <script src="./js/storage.js"></script>
-    <script src="./js/state.js"></script>
-    <script src="./js/audio.js"></script>
-    <script src="./js/actions.js"></script>
-    <script src="./js/spawners.js"></script>
-    <script src="./js/effects.js"></script>
-    <script src="./js/update.js"></script>
-    <script src="./js/render.js"></script>
-    <script src="./js/leaderboard.js"></script>
-    <script src="./js/app.js"></script>
+    <script src="./js/config.js?v=dune5"></script>
+    <script src="./js/storage.js?v=dune5"></script>
+    <script src="./js/state.js?v=dune5"></script>
+    <script src="./js/audio.js?v=dune5"></script>
+    <script src="./js/actions.js?v=dune5"></script>
+    <script src="./js/spawners.js?v=dune5"></script>
+    <script src="./js/terrain.js?v=dune5"></script>
+    <script src="./js/effects.js?v=dune5"></script>
+    <script src="./js/drawing.js?v=dune5"></script>
+    <script src="./js/worm.js?v=dune5"></script>
+    <script src="./js/worm-art.js?v=dune5"></script>
+    <script src="./js/boss.js?v=dune5"></script>
+    <script src="./js/boss-art.js?v=dune5"></script>
+    <script src="./js/nian.js?v=dune5"></script>
+    <script src="./js/nian-art.js?v=dune5"></script>
+    <script src="./js/challenges.js?v=dune5"></script>
+    <script src="./js/challenge-art.js?v=dune5"></script>
+    <script src="./js/tutorial.js?v=dune5"></script>
+    <script src="./js/update.js?v=dune5"></script>
+    <script src="./js/runners.js?v=dune5"></script>
+    <script src="./js/skyline.js?v=dune5"></script>
+    <script src="./js/course-art.js?v=dune5"></script>
+    <script src="./js/render.js?v=dune5"></script>
+    <script src="./js/leaderboard.js?v=dune5"></script>
+    <script src="./js/pause.js?v=dune5"></script>
+    <script src="./js/developer.js?v=dune5"></script>
+    <script src="./js/app.js?v=dune5"></script>
   </body>
 </html>

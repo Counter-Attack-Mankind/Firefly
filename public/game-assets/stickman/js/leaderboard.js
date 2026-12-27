@@ -11,6 +11,17 @@ const settlementRestartButtonEl = document.getElementById("settlementRestartButt
 const leaderboardNameKey = "stickman_runner_player_name_v1";
 const leaderboardApi = "/api/stickman-leaderboard";
 
+let runVersion = 0;
+let online = false;
+const localBoardKey = "stickman_local_top10_v1";
+function localScores() {
+  try {
+    const entries = JSON.parse(localStorage.getItem(localBoardKey) || "[]");
+    return Array.isArray(entries) ? entries.filter(e => Number.isFinite(e?.score)).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
 let leaderboardSubmittedForRun = false;
 let leaderboardEntries = [];
 let pendingSettlementScore = 0;
@@ -25,7 +36,7 @@ function sanitizePlayerName(name) {
 }
 
 function getPlayerName() {
-  const storedName = localStorage.getItem(leaderboardNameKey) || "";
+  const storedName = readPreference(leaderboardNameKey) || "";
   const name = sanitizePlayerName(settlementNameInputEl?.value || playerNameEl?.value || storedName);
   if (playerNameEl) {
     playerNameEl.value = name;
@@ -33,7 +44,7 @@ function getPlayerName() {
   if (settlementNameInputEl) {
     settlementNameInputEl.value = name;
   }
-  localStorage.setItem(leaderboardNameKey, name);
+  savePreference(leaderboardNameKey, name);
   return name;
 }
 
@@ -51,7 +62,7 @@ function renderLeaderboard(entries) {
     updateScore();
   }
   window.parent?.postMessage(
-    { type: "stickman:leaderboard", entries: topEntries },
+    { type: "stickman:leaderboard", entries: topEntries, local: !online },
     window.location.origin
   );
   if (!leaderboardListEl) {
@@ -79,7 +90,7 @@ function getTenthScore() {
 
 function getRankForScore(score, entries = leaderboardEntries) {
   const finalScore = Math.floor(Number(score || 0));
-  return (entries || []).filter((entry) => Number(entry.score || 0) > finalScore).length + 1;
+  return (entries || []).filter((entry) => Number(entry.score || 0) >= finalScore).length + 1;
 }
 
 function setSettlementVisible(visible) {
@@ -108,19 +119,25 @@ function showSettlement(score) {
     settlementScoreEl.textContent = `您的得分为 ${finalScore.toLocaleString()}`;
   }
 
+  document.getElementById("runStats").textContent =
+    `${getCurrentCharacterConfig().name}   ·   ${Math.floor(state.distance)} m   ·   金币 ${state.collected}   ·   最高连收 ${state.bestCombo}   ·   本机最佳 ${state.highScore}\n连收奖励 +${state.comboBonus}   ·   完美闪避 ${state.perfectCount} 次 +${state.perfectBonus}   ·   逃脱 ${state.bossEscapes} 次`;
   const tenthScore = getTenthScore();
   const canRank = finalScore > 0 && (leaderboardEntries.length < 10 || finalScore > tenthScore);
-  if (canRank) {
+  const board = online ? "在线榜" : "本机榜";
+  settlementSubmitButtonEl.textContent = online ? "提交成绩" : "保存到本机";
+  if (finalScore === 0) {
+    setSettlementMessage("跃过第一个路锥试试！");
+    setSettlementFormVisible(false);
+  } else if (canRank) {
     const rank = getRankForScore(finalScore);
-    setSettlementMessage(`您已进入排行榜，请输入名称。提交后预计位于第 ${rank} 名！`);
+    setSettlementMessage(`${board}预计第 ${rank} 名 · 输入昵称记录成绩`);
     setSettlementFormVisible(true);
     if (settlementNameInputEl) {
-      settlementNameInputEl.value = sanitizePlayerName(localStorage.getItem(leaderboardNameKey) || "");
-      window.setTimeout(() => settlementNameInputEl.focus(), 0);
+      settlementNameInputEl.value = sanitizePlayerName(readPreference(leaderboardNameKey) || "");
     }
   } else {
-    const diff = Math.max(1, tenthScore - finalScore);
-    setSettlementMessage(`再接再厉，离第10名还差 ${diff.toLocaleString()} 分。`);
+    const diff = Math.max(1, tenthScore - finalScore + 1);
+    setSettlementMessage(`距离${board}第 10 名还差 ${diff.toLocaleString()} 分。`);
     setSettlementFormVisible(false);
   }
   setSettlementVisible(true);
@@ -142,25 +159,38 @@ async function loadLeaderboard() {
       throw new Error(`HTTP ${response.status}`);
     }
     const data = await response.json();
+    online = true;
     renderLeaderboard(data.entries || []);
     setLeaderboardStatus("");
   } catch (_error) {
-    renderLeaderboard([]);
+    renderLeaderboard(localScores());
     setLeaderboardStatus("排行榜服务暂不可用，分数会先保存在本机。");
   }
 }
 
 async function submitLeaderboardScore(score) {
+  if (state.developerRun || state.tutorial) return null;
   const finalScore = Math.floor(Number(score || 0));
   if (finalScore <= 0) {
     return null;
   }
+  const version = runVersion;
   setLeaderboardStatus("正在提交分数...");
   if (settlementSubmitButtonEl) {
     settlementSubmitButtonEl.disabled = true;
   }
   try {
     const name = getPlayerName();
+    if (!online) {
+      const entry = { name, score: finalScore };
+      const entries = [...localScores(), entry].sort((a, b) => b.score - a.score).slice(0, 10);
+      localStorage.setItem(localBoardKey, JSON.stringify(entries));
+      renderLeaderboard(entries);
+      const rank = entries.indexOf(entry) + 1;
+      setSettlementMessage(rank ? `${name}，本机榜第 ${rank} 名！` : "成绩未进入本机前十。");
+      setSettlementFormVisible(false);
+      return entries;
+    }
     const response = await fetch(leaderboardApi, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
@@ -174,29 +204,34 @@ async function submitLeaderboardScore(score) {
     }
     const data = await response.json();
     const entries = data.entries || [];
+    online = true;
     renderLeaderboard(entries);
+    if (version !== runVersion) return entries;
     setLeaderboardStatus("分数已提交。");
-    const rank = getRankForScore(finalScore, entries);
-    setSettlementMessage(`${name}，您现在位于第 ${rank} 名！`);
+    const rank = entries.findLastIndex(e => e.name === name && Number(e.score) === finalScore) + 1;
+    setSettlementMessage(rank ? `${name}，当前榜单第 ${rank} 名！` : "成绩已提交，暂未进入前十。");
     setSettlementFormVisible(false);
     return entries;
   } catch (_error) {
+    if (version !== runVersion) return null;
     setLeaderboardStatus("提交失败：排行榜服务暂未配置或不可用。");
-    setSettlementMessage("提交失败，排行榜服务暂时不可用，请稍后再试。");
+    setSettlementMessage(online ? "提交失败，请稍后再试。" : "浏览器无法保存本机榜。");
     return null;
   } finally {
-    if (settlementSubmitButtonEl) {
+    if (version === runVersion && settlementSubmitButtonEl) {
       settlementSubmitButtonEl.disabled = false;
     }
   }
 }
 
 function leaderboardResetRun() {
+  runVersion++;
   leaderboardSubmittedForRun = false;
   hideSettlement();
 }
 
 function leaderboardTrackGameOver() {
+  if (state.developerRun || state.tutorial) return;
   if (!state.started || state.running || state.deathReviewActive || leaderboardSubmittedForRun || state.scoreSubmitted) {
     return;
   }
@@ -206,22 +241,22 @@ function leaderboardTrackGameOver() {
 }
 
 if (playerNameEl) {
-  playerNameEl.value = sanitizePlayerName(localStorage.getItem(leaderboardNameKey) || "");
+  playerNameEl.value = sanitizePlayerName(readPreference(leaderboardNameKey) || "");
   playerNameEl.addEventListener("change", () => {
-    localStorage.setItem(leaderboardNameKey, sanitizePlayerName(playerNameEl.value));
+    savePreference(leaderboardNameKey, sanitizePlayerName(playerNameEl.value));
   });
 }
 
 if (settlementNameInputEl) {
-  settlementNameInputEl.value = sanitizePlayerName(localStorage.getItem(leaderboardNameKey) || "");
+  settlementNameInputEl.value = sanitizePlayerName(readPreference(leaderboardNameKey) || "");
   settlementNameInputEl.addEventListener("input", () => {
-    localStorage.setItem(leaderboardNameKey, sanitizePlayerName(settlementNameInputEl.value));
+    savePreference(leaderboardNameKey, sanitizePlayerName(settlementNameInputEl.value));
   });
 }
 
 settlementFormEl?.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (pendingSettlementScore <= 0) {
+  if (settlementSubmitButtonEl.disabled || pendingSettlementScore <= 0) {
     return;
   }
   submitLeaderboardScore(pendingSettlementScore);

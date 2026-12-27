@@ -1,11 +1,19 @@
-﻿function updateScore() {
+function updateScore() {
+  const high = !player.onGround && !hasLjwDash() && player.y < 174;
+  document.body.classList.toggle("over-score", high && player.x >= 315);
+  document.body.classList.toggle("over-meter", high && player.x < 315);
   const score = Math.floor(state.score);
   const distance = Math.floor(state.distance);
-  const now = performance.now();
-  const shieldText = hasShield() ? ` | 护盾: ${Math.ceil((state.shieldUntil - now) / 1000)}s` : "";
-  const magnetMs = typeof getPetCompanionRemainingMs === "function" ? getPetCompanionRemainingMs() : 0;
-  const magnetText = magnetMs > 0 ? ` | 磁铁: ${Math.ceil(magnetMs / 1000)}s` : "";
-  scoreEl.textContent = `分数: ${score} | 距离: ${distance}m${shieldText}${magnetText}`;
+  const now = state.elapsed;
+  const shieldText = hasShield() ? ` | 护盾 ${Math.ceil((state.shieldUntil - now) / 1000)}s` : "";
+  const next = leaderboardEntries.findLast(e => e.score >= score);
+  const target = !state.developerRun && next && canvas.clientWidth >= 600 ? ` · 距第 ${leaderboardEntries.indexOf(next) + 1} 名 ${next.score - score + 1} 分` : "";
+  const label = `${getCurrentSceneTheme().name}  ${distance} m   /   ${score} 分${target}`;
+  const streak = state.combo > 1 ? "连收 ×" + state.combo : "最佳 " + state.highScore;
+  const dodge = canvas.clientWidth > 560 ? "  ·  闪避 " + state.perfectCount : "";
+  const detail = `◆ ${state.collected}   ${streak}${shieldText}${dodge}`;
+  const text = label + "\n" + detail;
+  if (scoreEl.textContent !== text) scoreEl.textContent = text;
   scoreEl.classList.toggle("is-double-score", hasDoubleScore() && state.characterId === "js");
 }
 
@@ -14,13 +22,8 @@ function updatePauseButton() {
   if (!pauseButton) {
     return;
   }
-  const canPause = state.started && state.running;
-  pauseButton.hidden = !canPause;
-  pauseButton.setAttribute("aria-label", state.paused ? "继续游戏" : "暂停游戏");
-  pauseButton.setAttribute("title", state.paused ? "继续游戏" : "暂停游戏");
-  pauseButton.innerHTML = state.paused
-    ? '<span class="pause-icon pause-icon-play" aria-hidden="true"></span>'
-    : '<span class="pause-icon pause-icon-pause" aria-hidden="true"></span>';
+  pauseButton.hidden = !state.running;
+  pauseButton.title = "暂停游戏 (Esc / P)";
 }
 
 function updateDebugDistanceButton() {
@@ -40,7 +43,7 @@ function updateMobileControlsButton() {
   }
   mobileButton.classList.toggle("is-active", state.mobileControls);
   mobileButton.setAttribute("aria-pressed", state.mobileControls ? "true" : "false");
-  mobileButton.textContent = state.mobileControls ? "退出手机端" : "手机端";
+  mobileButton.textContent = state.mobileControls ? "触控开" : "触控关";
   mobileControls.classList.toggle("is-active", state.mobileControls);
   mobileControls.setAttribute("aria-hidden", state.mobileControls ? "false" : "true");
 }
@@ -57,9 +60,18 @@ function enterCharacterSelectPage() {
 }
 
 function restartRun() {
+  if (state.developerRun) {
+    startDeveloperRun(state.developerRun);
+    return;
+  }
+  if (state.tutorial) {
+    startLesson(state.tutorial.index, true);
+    return;
+  }
+  window.parent?.postMessage({ type: "stickman:start" }, window.location.origin);
   unlockAudio();
-  playStartSound();
   resetGame();
+  playStartSound();
 }
 
 function updateSecretProgressBar() {
@@ -109,8 +121,11 @@ function updateSecretProgressBar() {
         ? `${Math.floor(state.secretCharge)} / ${skill.chargeMax}`
       : `${Math.floor(state.secretCharge)} / ${skill.chargeMax}`;
   }
+  const blocked = state.sceneTransitionPhase !== "none" && (skill.skillType === "dream" || skill.skillType === "dash");
   if (progressHint) {
-    progressHint.textContent = state.inSecretRealm
+    progressHint.textContent = blocked
+      ? "能量保留 · 换景后可用"
+      : state.inSecretRealm
       ? "秘境奔跑中"
       : hasLjwDash()
         ? "飞行冲刺中"
@@ -127,18 +142,19 @@ function updateSecretProgressBar() {
           ? skill.readyText
           : skill.chargingText
       : hasDoubleScore()
-        ? `双倍得分 ${Math.ceil((state.doubleScoreUntil - performance.now()) / 1000)}s`
+        ? `双倍得分 ${Math.ceil((state.doubleScoreUntil - state.elapsed) / 1000)}s`
       : state.secretReady
         ? skill.readyText
         : skill.chargingText;
   }
   progressRoot?.classList.toggle("is-csy-charge", skill.skillType === "slideCharge");
-  progressRoot?.classList.toggle("is-ready", state.secretReady && !state.inSecretRealm && !wdLocked);
+  const ready = state.secretReady && !state.inSecretRealm && !wdLocked && !blocked;
+  progressRoot?.classList.toggle("is-ready", ready);
   progressRoot?.classList.toggle("is-active", state.inSecretRealm || hasLjwDash());
   if (mobileSkillButton) {
     mobileSkillButton.style.setProperty("--skill-progress", progress);
     mobileSkillButton.classList.toggle("is-csy-charge", skill.skillType === "slideCharge");
-    mobileSkillButton.classList.toggle("is-ready", state.secretReady && !state.inSecretRealm && !wdLocked);
+    mobileSkillButton.classList.toggle("is-ready", ready);
     mobileSkillButton.classList.toggle("is-active", state.inSecretRealm || hasLjwDash());
   }
 }
@@ -147,20 +163,8 @@ function getCurrentCharacterConfig() {
   return characterConfigs[state.characterId] || characterConfigs.lsj;
 }
 
-const characterPageSize = 4;
-let characterPageIndex = 0;
-
 function getCharacterList() {
   return Object.values(characterConfigs);
-}
-
-function getCharacterPageCount() {
-  return Math.max(1, Math.ceil(getCharacterList().length / characterPageSize));
-}
-
-function getCharacterPageItems() {
-  const start = characterPageIndex * characterPageSize;
-  return getCharacterList().slice(start, start + characterPageSize);
 }
 
 function updateCharacterCardsActive() {
@@ -169,22 +173,22 @@ function updateCharacterCardsActive() {
     const active = card.getAttribute("data-character-id") === state.characterId;
     card.classList.toggle("is-active", active);
     card.disabled = locked;
+    card.setAttribute("aria-pressed", String(active));
   });
 }
 
 function updateCharacterPreview() {
   const character = getCurrentCharacterConfig();
   const characterSelect = document.getElementById("characterSelect");
-  const previewImage = document.getElementById("characterPreviewImage");
   const previewName = document.getElementById("characterPreviewName");
   const previewIntro = document.getElementById("characterPreviewIntro");
   const skillTitle = document.getElementById("characterSkillTitle");
   const skillDescription = document.getElementById("characterSkillDescription");
-  if (previewImage) {
-    previewImage.src = character.headSrc;
-  }
   if (previewName) {
-    previewName.textContent = character.name;
+    const role = document.createElement("small");
+    role.textContent = runnerLooks[character.id].title;
+    role.style.color = runnerLooks[character.id].trim;
+    previewName.replaceChildren(character.name, role);
   }
   if (previewIntro) {
     previewIntro.textContent = character.intro || "";
@@ -205,7 +209,7 @@ function renderCharacterCards() {
   if (!options) {
     return;
   }
-  const pageItems = getCharacterPageItems();
+  const pageItems = getCharacterList();
   options.innerHTML = pageItems
     .map((character) => {
       const activeClass = character.id === state.characterId ? " is-active" : "";
@@ -213,37 +217,30 @@ function renderCharacterCards() {
         ? "被动能力"
         : character.skillType === "slideCharge"
           ? "下铲充能"
-          : `${character.chargeMax} 金币充能`;
+          : `${character.chargeMax} 枚金币`;
       return `
         <button class="character-card${activeClass}" type="button" data-character-id="${character.id}">
-          <img src="${character.headSrc}" alt="" />
+          <canvas width="160" height="160" aria-hidden="true"></canvas>
           <span>${character.name}</span>
-          <small>${character.readyText}</small>
+          <small>${character.skillName}</small>
           <em>${chargeText}</em>
         </button>
       `;
     })
     .join("");
+  options.querySelectorAll("canvas").forEach((canvas, index) => {
+    const character = pageItems[index];
+    const portrait = new Image();
+    const g = canvas.getContext("2d");
+    portrait.onload = () => {
+      g.translate(80, 94);
+      g.scale(2.18, 2.18);
+      g.lineCap = g.lineJoin = "round";
+      drawRunnerPortrait(g, character, portrait, 0);
+    };
+    portrait.src = character.headSrc;
+  });
   updateCharacterCardsActive();
-  const pageCount = getCharacterPageCount();
-  const prevButton = document.getElementById("characterPrevPageButton");
-  const nextButton = document.getElementById("characterNextPageButton");
-  const pageText = document.getElementById("characterPageText");
-  if (prevButton) {
-    prevButton.disabled = characterPageIndex <= 0;
-  }
-  if (nextButton) {
-    nextButton.disabled = characterPageIndex >= pageCount - 1;
-  }
-  if (pageText) {
-    pageText.textContent = `${characterPageIndex + 1} / ${pageCount}`;
-  }
-}
-
-function setCharacterPage(nextPageIndex) {
-  const pageCount = getCharacterPageCount();
-  characterPageIndex = Math.min(pageCount - 1, Math.max(0, nextPageIndex));
-  renderCharacterCards();
 }
 
 function setCharacter(characterId) {
@@ -251,6 +248,7 @@ function setCharacter(characterId) {
     return;
   }
   const character = characterConfigs[characterId] || characterConfigs.lsj;
+  posePreview = null;
   state.characterId = character.id;
   state.secretCharge = 0;
   state.secretReady = false;
@@ -262,14 +260,6 @@ function setCharacter(characterId) {
     wdSkillImage.src = character.fanSkillImageSrc;
   }
 
-  const characterIndex = getCharacterList().findIndex((item) => item.id === character.id);
-  if (characterIndex >= 0) {
-    const nextPageIndex = Math.floor(characterIndex / characterPageSize);
-    if (nextPageIndex !== characterPageIndex) {
-      characterPageIndex = nextPageIndex;
-      renderCharacterCards();
-    }
-  }
   updateCharacterCardsActive();
   updateCharacterPreview();
   updateSecretProgressBar();
@@ -291,7 +281,6 @@ function updateCharacterSelectState() {
   const startButton = document.getElementById("characterStartButton");
   if (startButton) {
     startButton.disabled = locked;
-    startButton.textContent = "进入游戏";
   }
 }
 
@@ -303,60 +292,73 @@ function returnToEntryPrompt() {
   updateCharacterSelectState();
 }
 
-function togglePause() {
-  if (!state.started || !state.running) {
-    return;
-  }
-  state.paused = !state.paused;
-  state.downPressed = false;
-  state.lastTime = 0;
-  updatePauseButton();
-}
+window.addEventListener("blur", () => { state.downPressed = false; });
 
+let lastScreen = "";
 function loop(timestamp) {
+  updateResumeCountdown(timestamp);
   if (!state.lastTime) {
     state.lastTime = timestamp;
   }
   const deltaMs = timestamp - state.lastTime;
   state.lastTime = timestamp;
 
-  if (!state.paused) {
-    update(deltaMs);
+  if (state.running && !state.paused) {
+    // A fixed physics step keeps jumping and slide effects consistent across refresh rates.
+    state.frameBudget += Math.min(deltaMs, 80) * lessonRate(deltaMs);
+    while (state.frameBudget >= 1000 / 60 && state.running) {
+      state.frameBudget -= 1000 / 60;
+      update(1000 / 60);
+    }
+    updateControlCue();
+    if (state.tutorial) updateTutorialPanel();
+    else {
+      updateScore();
+      updateSecretProgressBar();
+    }
   }
-  updateSecretProgressBar();
-  if (state.started && !state.running && !state.deathReviewActive) {
-    releaseGamePageLock();
+  if (state.started && !state.running && !state.deathReviewActive) releaseGamePageLock();
+  leaderboardTrackGameOver();
+  const screen = [state.started, state.running, state.paused, state.deathReviewActive, state.settlementVisible, !!state.developerRun].join();
+  if (screen !== lastScreen) {
+    lastScreen = screen;
+    document.getElementById("testMenuButton").hidden = !state.developerRun;
+    document.body.classList.toggle("review", state.deathReviewActive);
+    document.body.classList.toggle("playing", state.running || state.deathReviewActive);
+    updatePauseButton();
+    updateMobileControlsButton();
+    updateCharacterSelectState();
   }
-  if (typeof leaderboardTrackGameOver === "function") {
-    leaderboardTrackGameOver();
+  if (state.running || state.deathReviewActive) draw();
+  else if (!state.settlementVisible) {
+    drawPanorama(timestamp * 0.075, "city");
+    drawCharacterPreview(timestamp);
   }
-  draw();
-  if (typeof drawCharacterPreview === "function") {
-    drawCharacterPreview();
-  }
-  updatePauseButton();
-  updateMobileControlsButton();
-  updateCharacterSelectState();
   requestAnimationFrame(loop);
 }
 
-function startGame() {
-  if (state.started) {
+function startGame(practice = false) {
+  if (state.running || (state.started && !practice)) {
     return;
   }
   window.parent?.postMessage({ type: "stickman:start" }, window.location.origin);
   unlockAudio();
-  playStartSound();
   resetGame();
+  if (practice) startLesson(0);
+  updateTutorialPanel();
+  playStartSound();
 }
 
-function releaseGamePageLock() {
+document.getElementById("practiceButton").addEventListener("click", () => startGame(true));
+document.getElementById("skipLesson").addEventListener("click", returnToMainMenu);
+
+function releaseGamePageLock(score = Math.floor(state.score)) {
   if (state.lockReleasedForRun) {
     return;
   }
   state.lockReleasedForRun = true;
   window.parent?.postMessage(
-    { type: "stickman:game-over", score: Math.floor(state.score) },
+    { type: "stickman:game-over", score: state.developerRun ? 0 : score },
     window.location.origin
   );
 }
@@ -373,7 +375,98 @@ function handleJumpInput() {
   jump();
 }
 
+// A portrait phone renders the 960px world at roughly one third size.
+// Keep the current instruction and health at a readable size outside the world.
+const compactScreen = window.matchMedia("(max-width: 560px) and (min-height: 415px)");
+const compactStatus = document.getElementById("compactStatus");
+
+function useCompactStatus() {
+  return compactScreen.matches && !state.tutorial && state.running;
+}
+
+function updateCompactStatus() {
+  const boss = state.boss?.phase === "drain" ? null : state.boss;
+  const scene = getCurrentSceneTheme().id;
+  const obstacle = obstacles.find(o => o.challenge && !o.passed && !o.protected && o.x < canvas.width - 28);
+  let name, action, progress, ready = false;
+  if (boss) {
+    const { attack, hp, pattern, phase } = boss;
+    const max = scene === "desert" ? wormSeals : scene === "maze" ? nianHealth : pattern.waves.length;
+    const amount = hp ?? boss.cleared;
+    const title = scene === "desert" && hp === 1 && !attack?.scored ? "沙虫·狂怒" : pattern.name;
+    name = title + "  " + amount + " / " + max;
+    progress = amount / max;
+    ready = !!bossActionCue(attack);
+    if (phase === "retreat" || hp === 0) action = "逃脱成功";
+    else if (phase === "intro") action = "追逐开始";
+    else if (scene === "desert") action = wormInstruction(attack);
+    else if (scene === "maze") action = nianInstruction(attack);
+    else action = helicopterInstruction(boss);
+  } else if (obstacle) {
+    name = obstacle.name;
+    action = challengeHint(obstacle);
+    ready = !!challengeCue(obstacle);
+    progress = (canvas.width - obstacle.x) / (canvas.width - player.x + obstacle.w);
+  } else if (state.inSecretRealm || hasLjwDash()) {
+    const dream = state.inSecretRealm;
+    const length = dream ? secretRealmDistance : ljwDashDistance;
+    const left = length - (dream ? state.secretDistance : state.ljwDashDistance);
+    name = dream ? "秘境冲刺" : "飞行冲刺";
+    action = "剩余 " + Math.max(0, Math.ceil(left)) + " m";
+    progress = left / length;
+  } else {
+    const left = state.nextSceneDistance - state.distance;
+    name = chasePatterns[scene].name;
+    action = state.sceneTransitionPhase === "fade" ? "逃脱成功" :
+      left > 0 ? "距追逐战 " + Math.ceil(left) + " m" : "即将追逐";
+    progress = 1 - left / sceneLength;
+  }
+  const [image, label, instruction, meter] = compactStatus.children;
+  const icon = obstacle || state.inSecretRealm || hasLjwDash() ? "" : scene;
+  if (image.dataset.id !== icon) image.dataset.id = icon;
+  if (label.textContent !== name) label.textContent = name;
+  if (instruction.textContent !== action) instruction.textContent = action;
+  compactStatus.classList.toggle("is-cue", ready);
+  const width = Math.round(Math.max(0, Math.min(1, progress)) * 100) + "%";
+  if (meter.style.width !== width) meter.style.width = width;
+}
+
+function updateControlCue() {
+  if (!state.mobileControls) return;
+  const controls = document.getElementById("mobileControls");
+  let cue = "";
+  if (state.tutorial) {
+    if (!state.tutorial.feedback) cue = lessonCue();
+  } else if (state.boss?.attack) {
+    cue = bossActionCue(state.boss.attack);
+  } else {
+    const encounter = obstacles.find(o => o.challenge && !o.passed && !o.protected);
+    if (encounter) cue = challengeCue(encounter);
+  }
+  const slide = cue === "plunge" || cue === "slide" || state.tutorial?.lesson.slide || state.boss?.attack?.spec.high;
+  const action = cue ? (slide ? "slide" : "jump") : "";
+  if (controls.dataset.cue !== action) controls.dataset.cue = action;
+}
+
+function pressSlide() {
+  state.downPressed = true;
+  // Touch down and release may both arrive between two simulation steps.
+  queuePlunge();
+}
+
 window.addEventListener("keydown", (e) => {
+  if (!developerMenu.open && state.running && (e.key === "Escape" || e.code === "KeyP")) {
+    e.preventDefault();
+    if (!e.repeat) togglePause();
+    return;
+  }
+  if (pauseMenu.open) return;
+  if (e.code === "F2" && !state.settlementVisible) {
+    e.preventDefault();
+    if (!e.repeat) developerMenu.open ? closeDeveloperMenu() : openDeveloperMenu();
+    return;
+  }
+  if (developerMenu.open) return;
   const target = e.target;
   if (
     target instanceof HTMLInputElement ||
@@ -382,24 +475,26 @@ window.addEventListener("keydown", (e) => {
   ) {
     return;
   }
-  if (!state.started) {
+  if (e.repeat) {
+    if (["Space", "ArrowUp", "ArrowDown"].includes(e.code)) e.preventDefault();
+    return;
+  }
+  if (state.started && (state.deathReviewActive || state.settlementVisible) && e.code === "KeyR") {
     e.preventDefault();
-    if (e.key === "Enter") {
-      startGame();
-    }
+    restartRun();
+    return;
+  }
+  if (!state.running && !state.deathReviewActive && target instanceof HTMLButtonElement) return;
+  if (!document.getElementById("entryPrompt").classList.contains("is-hidden")) return;
+  if (!state.running && !state.deathReviewActive && !state.settlementVisible) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    state.started ? restartRun() : startGame();
     return;
   }
   if (!state.running && state.deathReviewActive) {
     e.preventDefault();
-    if (e.repeat) {
-      return;
-    }
     dismissDeathReview();
-    return;
-  }
-  if (e.key.toLowerCase() === "p") {
-    e.preventDefault();
-    togglePause();
     return;
   }
   if (e.key.toLowerCase() === "e") {
@@ -412,6 +507,7 @@ window.addEventListener("keydown", (e) => {
     restartRun();
     return;
   }
+  if (!state.running) return;
   if (state.paused) {
     e.preventDefault();
     return;
@@ -421,7 +517,7 @@ window.addEventListener("keydown", (e) => {
     handleJumpInput();
   } else if (e.code === "ArrowDown" || e.code === "KeyS") {
     e.preventDefault();
-    state.downPressed = true;
+    pressSlide();
   }
 });
 
@@ -436,20 +532,28 @@ window.addEventListener("message", (event) => {
   if (event.origin !== window.location.origin) {
     return;
   }
+  if (event.source !== window.parent) return;
+  if (event.data?.type === "stickman:toggle-pause") {
+    if (!developerMenu.open) togglePause();
+    return;
+  }
   if (event.data?.type !== "stickman:parent-fullscreen") {
     return;
   }
   const active = Boolean(event.data.active);
+  if (!active && document.body.classList.contains("parent-fullscreen-mode") && !state.paused) showPauseMenu();
   const mode = event.data.mode || "mobile";
   document.body.classList.toggle("parent-fullscreen-mode", active);
   document.body.classList.toggle("parent-desktop-fullscreen-mode", active && mode === "desktop");
   document.body.classList.toggle("parent-mobile-fullscreen-mode", active && mode === "mobile");
-  if (active && mode === "mobile") {
-    setMobileControlsEnabled(true);
-  }
+  setMobileControlsEnabled(active ? mode === "mobile" : matchMedia("(pointer: coarse), (max-width: 560px)").matches);
 });
 
 canvas.addEventListener("pointerdown", () => {
+  if (state.running) {
+    handleJumpInput();
+    return;
+  }
   if (state.started && !state.running && state.deathReviewActive) {
     dismissDeathReview();
     return;
@@ -461,12 +565,6 @@ canvas.addEventListener("pointerdown", () => {
   if (!state.started) {
     updateCharacterSelectState();
   }
-});
-
-document.getElementById("pauseButton")?.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  event.stopPropagation();
-  togglePause();
 });
 
 document.getElementById("debugDistanceButton")?.addEventListener("pointerdown", (event) => {
@@ -482,16 +580,25 @@ document.getElementById("mobileControlsButton")?.addEventListener("pointerdown",
   setMobileControlsEnabled(!state.mobileControls);
 });
 
+function requestGameFullscreen(mobile) {
+  if (window.parent !== window) {
+    const type = mobile ? "stickman:request-fullscreen" : "stickman:request-desktop-fullscreen";
+    window.parent.postMessage({ type }, window.location.origin);
+  } else {
+    setMobileControlsEnabled(mobile);
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+  enterCharacterSelectPage();
+}
+
 document.getElementById("entryFullscreenButton")?.addEventListener("click", (event) => {
   event.preventDefault();
-  window.parent?.postMessage({ type: "stickman:request-fullscreen" }, window.location.origin);
-  enterCharacterSelectPage();
+  requestGameFullscreen(true);
 });
 
 document.getElementById("entryDesktopFullscreenButton")?.addEventListener("click", (event) => {
   event.preventDefault();
-  window.parent?.postMessage({ type: "stickman:request-desktop-fullscreen" }, window.location.origin);
-  enterCharacterSelectPage();
+  requestGameFullscreen(false);
 });
 
 document.getElementById("entryIgnoreButton")?.addEventListener("click", (event) => {
@@ -499,10 +606,9 @@ document.getElementById("entryIgnoreButton")?.addEventListener("click", (event) 
   enterCharacterSelectPage();
 });
 
-document.getElementById("exitMobileButton")?.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  event.stopPropagation();
-  setMobileControlsEnabled(false);
+document.getElementById("exitMobileButton")?.addEventListener("click", () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else window.parent.postMessage({ type: "stickman:exit-fullscreen" }, window.location.origin);
 });
 
 function bindMobileActionButton(buttonId, handlers) {
@@ -542,7 +648,7 @@ bindMobileActionButton("mobileSlideButton", {
       return;
     }
     if (!state.paused) {
-      state.downPressed = true;
+      pressSlide();
     }
   },
   up: () => {
@@ -565,6 +671,10 @@ document.getElementById("characterSelect")?.addEventListener("pointerdown", (eve
   event.stopPropagation();
 });
 
+for (const button of document.querySelectorAll("[data-pose]")) {
+  button.addEventListener("click", () => previewAction(button.dataset.pose));
+}
+
 document.getElementById("characterOptions")?.addEventListener("click", (event) => {
   const target = event.target;
   const card = target instanceof Element ? target.closest(".character-card") : null;
@@ -573,19 +683,9 @@ document.getElementById("characterOptions")?.addEventListener("click", (event) =
   }
   event.preventDefault();
   event.stopPropagation();
+  unlockAudio();
+  playTone(510, 85, "sine", 0.05, 760);
   setCharacter(card.getAttribute("data-character-id") || "lsj");
-});
-
-document.getElementById("characterPrevPageButton")?.addEventListener("click", (event) => {
-  event.preventDefault();
-  event.stopPropagation();
-  setCharacterPage(characterPageIndex - 1);
-});
-
-document.getElementById("characterNextPageButton")?.addEventListener("click", (event) => {
-  event.preventDefault();
-  event.stopPropagation();
-  setCharacterPage(characterPageIndex + 1);
 });
 
 document.getElementById("characterBackButton")?.addEventListener("click", (event) => {
@@ -625,6 +725,9 @@ wdSkillImage.addEventListener("error", () => {
   wdSkillImage.src = "";
 });
 
+setMobileControlsEnabled(matchMedia("(pointer: coarse), (max-width: 560px)").matches);
+document.getElementById("debugDistanceButton").hidden = !location.search.includes("debug");
+document.getElementById("retryButton").addEventListener("click", restartRun);
 renderCharacterCards();
 setCharacter(state.characterId);
 state.nextSceneIndex = pickNextSceneIndex(state.sceneIndex);

@@ -1,6 +1,11 @@
-﻿const canvas = document.getElementById("gameCanvas");
+const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 const scoreEl = document.getElementById("score");
+
+function smoothStep(value) {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
 
 const groundY = canvas.height - 72;
 const playerGroundY = groundY - 4;
@@ -17,11 +22,15 @@ const activeShieldPickupBonusMs = 500;
 const coinBonus = 10;
 const highScoreKey = "stickman_runner_highscore_v1";
 const powerupWarningMs = 2000;
-const secretChargeMax = 300;       //lsj技能金币数量
-const shieldSkillChargeMax = 200;    //pdh技能金币数量
-const doubleScoreSkillChargeMax = 200;  //js技能金币数量
-const reviveSkillChargeMax = 400;  //wd技能金币数量
-const ljwDashSkillChargeMax = 300;  //ljw技能金币数量
+// Charge is measured in coins, except for CSY's slide meter.
+const secretChargeMax = 250;
+const shieldSkillChargeMax = 200;
+const doubleScoreSkillChargeMax = 100;
+const reviveSkillChargeMax = 150;
+const ljwDashSkillChargeMax = 250;
+const comboWindowMs = 2100;
+const perfectDodgeBonus = 50;
+const perfectDodgeWindowMs = 150;
 const doubleScoreDurationMs = 20000;
 const wdReviveInvincibleMs = 2000;
 const wdSkillMaxUses = 5;
@@ -31,7 +40,6 @@ const ljwDashDistance = 200;
 const ljwDashSpeed = 15.8;
 const ljwDashFlyY = groundY - 178;
 const ljwDashClearRadius = 300;
-const secretChargePerCoin = 1;
 const secretRealmDistance = 100;
 const secretCoinSpacing = 62;
 const lowbarCliffMinDistance = 820;
@@ -39,88 +47,39 @@ const lowbarJumpMinDistance = 520;
 const lowbarVisualWidth = 190;
 const lowbarGroundClearance = 74;
 const lowbarVisualHeight = groundY - lowbarGroundClearance;
-const lowbarCannonConflictEnterBufferFrames = 42;
-const lowbarCannonConflictExitBufferFrames = 90;
 const jumpObstacleMinDistance = 200;
 const collectibleCliffPadding = 42;
-const petCoinMagnetRadius = 190;
-const petCoinMagnetSpeed = 0.28;
 const ljwDashMagnetRadius = 360;
 const ljwDashMagnetSpeed = 0.58;
 const obstacleSpawnLeadMin = 300;
 const obstacleSpawnLeadRange = 220;
 const coinPreloadBuffer = 24;
-const slideCoinSpacing = 46;
-const jumpCoinArcChance = 0.7;
-const betweenJumpCoinChance = 0.45;
-const sceneSwitchEveryScore = 500;   //场景变换距离
-const sceneTunnelLeadScore = 120;
-const sceneTunnelFadeScore = 95;
-const sceneTunnelX = canvas.width - 170;
-const sceneTunnelSpawnX = canvas.width + 80;
-const sceneTunnelExitX = 12;
-const sceneTunnelWidth = 150;
-const sceneTunnelClearRadius = 260;
-const sceneTunnelEnterDistance = canvas.width / 6;
-const sceneExitSafeDistance = canvas.width / 2;
-const sceneExitSafeScore = 120;
-const sceneApproachSpeed = 5.2;
-const sceneDarkenMs = 520;
-const sceneBrightenMs = 700;
+const forkHeight = 148;
+const stepHeight = 76;
+const sceneLength = 600;
+const sceneFadeMs = 1000;
 const playerRunX = canvas.width * 0.25;
-const sceneOrder = [1, 2, 0]; // 城市1 -> 沙漠0 -> 故宫2
+const sceneOrder = [1, 2, 0]; // 城市 -> 故宫 -> 沙漠
 const sceneThemes = [
   {
     id: "desert",
     name: "沙漠",
     obstacleType: "pillar",
-    skyNightTop: [16, 14, 38],
-    skyDayTop: [244, 180, 92],
-    skyNightBottom: [45, 34, 58],
-    skyDayBottom: [255, 236, 178],
-    groundNight: [60, 43, 28],
-    groundDay: [214, 166, 88],
-    groundStrokeNight: [112, 76, 42],
-    groundStrokeDay: [245, 205, 126]
   },
   {
     id: "city",
     name: "城市",
     obstacleType: "block",
-    skyNightTop: [8, 16, 34],
-    skyDayTop: [105, 178, 232],
-    skyNightBottom: [24, 30, 48],
-    skyDayBottom: [225, 238, 246],
-    groundNight: [34, 37, 44],
-    groundDay: [88, 92, 96],
-    groundStrokeNight: [87, 92, 104],
-    groundStrokeDay: [188, 193, 198]
   },
   {
     id: "maze",
     name: "故宫",
     obstacleType: "spike",
-    skyNightTop: [16, 10, 24],
-    skyDayTop: [190, 70, 56],
-    skyNightBottom: [42, 22, 30],
-    skyDayBottom: [255, 210, 144],
-    groundNight: [42, 32, 32],
-    groundDay: [128, 104, 82],
-    groundStrokeNight: [92, 66, 48],
-    groundStrokeDay: [208, 174, 112]
   },
   {
     id: "dream",
     name: "秘境",
     obstacleType: "block",
-    skyNightTop: [24, 20, 66],
-    skyDayTop: [166, 214, 255],
-    skyNightBottom: [62, 42, 98],
-    skyDayBottom: [255, 222, 246],
-    groundNight: [58, 42, 92],
-    groundDay: [152, 118, 208],
-    groundStrokeNight: [122, 90, 184],
-    groundStrokeDay: [224, 196, 255]
   }
 ];
 const secretSceneIndex = sceneThemes.findIndex((theme) => theme.id === "dream");
@@ -221,118 +180,41 @@ const characterConfigs = {
     chargeMax: csySlideChargeMax,
     readyText: "三段跳已就绪",
     chargingText: "下铲充能三段跳",
-    skillDescription: "无主动释放。通过地面下铲充能，充满后获得一次三段跳机会；护盾与磁铁持续时间多 2 秒。",
+    skillDescription: "无主动释放。通过地面下铲充能，充满后获得一次三段跳机会；护盾持续时间多 2 秒。",
     intro: "异于常人的能力者，三段跳蓄力完成后会散发微弱红色力场。"
   }
 };
 
 const headImage = new Image();
-const slideBodyImage = new Image();
-slideBodyImage.src = "audio/down.png";
 const cannonballs = [];
-const rpgImage = new Image();
-rpgImage.src = "character_move/RPG.png";
-const rpgDrawWidth = 82;
-const rpgDrawHeight = 52;
+const rpgDrawWidth = 68;
+const rpgDrawHeight = 32;
 const rpgHitWidth = 60;
 const rpgHitHeight = 32;
-
-const petImage = new Image();
-petImage.src = "character_move/pet.webp";
 
 const coinImage = new Image();
 coinImage.src = "character_move/coin.png";
 const plusCoinImage = new Image();
 plusCoinImage.src = "character/js/pluscoin.png";
-const ljwFlyImage = new Image();
-ljwFlyImage.src = "character/ljw/fly.png";
 const ljwDashPetImage = new Image();
 ljwDashPetImage.src = "character/ljw/pet.png";
-const lowbarImageSources = {
-  city: "character_move/ob1.png",
-  desert: "character_move/ob2.png",
-  maze: "character_move/ob3.png"
-};
-const lowbarImages = Object.fromEntries(
-  Object.entries(lowbarImageSources).map(([sceneId, src]) => {
-    const img = new Image();
-    img.src = src;
-    return [sceneId, img];
-  })
-);
-
-function getLowbarImageForObstacle(obstacle) {
-  return lowbarImages[obstacle.sceneId] || lowbarImages[getCurrentSceneTheme().id] || lowbarImages.city;
-}
-
-function getLowbarVisualRect(obstacle) {
-  const img = getLowbarImageForObstacle(obstacle);
-  if (!img || !img.naturalWidth || !img.naturalHeight) {
-    return {
-      x: obstacle.x,
-      y: obstacle.y,
-      w: obstacle.w,
-      h: obstacle.h
-    };
-  }
-
-  const imageRatio = img.naturalWidth / img.naturalHeight;
-  const targetBottom = groundY - lowbarGroundClearance;
-  const maxH = Math.max(24, Math.min(obstacle.h, targetBottom - obstacle.y));
-  let h = maxH;
-  let w = h * imageRatio;
-  const maxW = obstacle.w * 1.7;
-  if (w > maxW) {
-    w = maxW;
-    h = w / imageRatio;
-  }
+// Keep art and collision on the same fixed-length pendulum.
+function swingPose(o) {
+  const length = groundY - (o.type === "lanternSwing" ? 117 : 119);
+  const angle = Math.asin(o.swingRange / length) * Math.sin(state.elapsed * 0.004 + o.phase);
   return {
-    x: obstacle.x + (obstacle.w - w) * 0.5,
-    y: targetBottom - h,
-    w,
-    h
+    length, angle,
+    x: o.x + o.w / 2 - Math.sin(angle) * length,
+    y: Math.cos(angle) * length
   };
 }
 
-function getLowbarCollisionBox(obstacle) {
-  const rect = getLowbarVisualRect(obstacle);
-  return {
-    x: rect.x + rect.w * 0.08,
-    y: rect.y,
-    w: rect.w * 0.84,
-    h: Math.max(10, rect.h * 0.98)
-  };
-}
-function getLanternSwingOffset(obstacle) {
-  return Math.sin(performance.now() * 0.004 + (obstacle.phase || 0)) * (obstacle.swingRange || 48);
-}
-const cactusImage = new Image();
-cactusImage.src = "character_move/cactus.png";
-const roadblocksImage = new Image();
-roadblocksImage.src = "character_move/roadblocks.png";
 const pdhSkillImage = new Image();
 pdhSkillImage.src = characterConfigs.pdh.shieldSkillImageSrc;
 const wdSkillImage = new Image();
 wdSkillImage.src = characterConfigs.wd.fanSkillImageSrc;
 
-const pets = [];
-const petFollowDurationMs = 10000;
-const petSpawnEveryScore = 200;
-const petFollowOffsetX = -72;   // 宠物在主角左侧，保持更明显距离
-const petFollowOffsetY = -58;   // 悬浮在玩家上后方
-const petMaxWanderX = 46;       // 相对主人左右最大游走
-const petMaxWanderY = 34;       // 相对主人上下最大游走
-
 // 音频载入
-const startAudio = new Audio("audio/begin.mp3");
-startAudio.preload = "auto";
-startAudio.volume = 0.6;
-const shieldAudio = new Audio("audio/protect.mp3");
-shieldAudio.preload = "auto";
-shieldAudio.volume = 0.7;
-const loseAudio = new Audio("audio/lose.mp3");
-loseAudio.preload = "auto";
-loseAudio.volume = 0.7;
 const alarmAudio = new Audio("audio/alarm.mp3");
 alarmAudio.preload = "auto";
 alarmAudio.volume = 0.8;

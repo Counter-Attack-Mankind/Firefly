@@ -69,5 +69,9 @@
   "public:game-assets/stickman/character/csy/csy.png": "5e45335b4131a66e56",
   "public:game-assets/stickman/character/lsj/lsj.png": "6a5650726058aa806e",
   "public:game-assets/stickman/character/js/pluscoin.png": "e9a7c9eb94cce07cbd",
-  "public:game-assets/stickman/character/js/js.png": "655756605251c6a89e"
+  "public:game-assets/stickman/character/js/js.png": "655756605251c6a89e",
+  "public:game-assets/stickman/art/kenney-tiles.png": "9d88769f8875ae968f",
+  "public:game-assets/stickman/art/bosses.png": "5e2f315e423ea45633",
+  "public:game-assets/stickman/art/nian.webp": "4d230d4c1c0d6b3f25",
+  "public:game-assets/stickman/art/dune-worm.webp": "3f26182c1d14221710"
 }

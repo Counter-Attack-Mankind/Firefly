@@ -4,8 +4,10 @@
 // 3. state.js    - 游戏状态、玩家、实体数组和背景对象
 // 4. audio.js    - 音频解锁、音效播放
 // 5. actions.js  - 重开、跳跃、护盾等玩家动作
-// 6. spawners.js - 障碍、悬崖、金币、宠物、炮弹生成规则
-// 7. effects.js  - 灰尘、火花、划痕粒子生成
-// 8. update.js   - 主更新循环、碰撞、地形/生成安全检查
-// 9. render.js   - 所有 Canvas 绘制
-// 10. app.js     - 分数 HUD、头像遮罩、输入绑定、启动循环
+// 6. spawners.js / terrain.js - 障碍、金币、炮弹、分叉道路和断层
+// 7. effects.js / drawing.js - 粒子、通用矢量图形和操作提示
+// 8. worm.js / boss.js / nian.js 及对应的 *-art.js - 追逐战和招式演出
+// 9. challenges.js / challenge-art.js - 城市、故宫、沙漠的组合机关
+// 10. tutorial.js / update.js - 动作教学、回溯、物理与碰撞
+// 11. runners.js / skyline.js / course-art.js / render.js - 角色动作、场景与绘制
+// 12. leaderboard.js / pause.js / developer.js / app.js - 战报、暂停、测试入口与主循环

@@ -1,10 +1,24 @@
-﻿function resetGame() {
+function resetGame({ test = null } = {}) {
+  state.developerRun = test;
+  state.tutorial = null;
+  setBossAudio(null);
+  state.frameBudget = 0;
+  for (const voice of voices) voice.pause();
+  voices.clear();
+  state.elapsed = state.scroll = state.collected = state.bestCombo = 0;
+  state.combo = state.comboUntil = state.comboBonus = 0;
+  state.perfectCount = state.perfectBonus = 0;
+  state.lastJumpAt = state.lastSlideAt = -Infinity;
+  state.flashes.length = 0;
+  state.downPressed = false;
+  dreamAudio.pause();
+  alarmAudio.pause();
   state.started = true;
   state.running = true;
   state.paused = false;
   state.lastTime = 0;
-  state.speed = 6.6;
-  state.prevSpeed = 6.6;
+  state.speed = test?.speed ?? 6.6;
+  state.prevSpeed = state.speed;
   state.score = 0;
   state.distance = 0;
   state.secretCharge = 0;
@@ -36,22 +50,19 @@
     leaderboardResetRun();
   }
   state.obstacleTimer = 0;
+  state.nextChallengeDistance = 65;
+  state.challengeCount = 0;
   state.obstacleInterval = 1060;
   state.powerupTimer = 0;
   state.powerupInterval = 15000;
-  state.coinTimer = 0;
-  state.coinInterval = 900;
   state.sceneIndex = sceneOrder[0];
-  state.nextSceneScore = sceneSwitchEveryScore;
+  state.nextSceneDistance = sceneLength;
+  state.boss = null;
+  state.bossEscapes = 0;
   state.nextSceneIndex = pickNextSceneIndex(state.sceneIndex);
-  state.lastSceneSwitchScore = -sceneTunnelFadeScore;
   state.sceneTransitionPhase = "none";
   state.sceneTransitionTimer = 0;
-  state.sceneWorldFrozen = false;
-  state.sceneTransitionDarkness = 0;
-  state.sceneTunnelVisible = false;
-  state.sceneTunnelX = sceneTunnelSpawnX;
-  state.sceneExitSafeUntil = 0;
+  state.cliffCount = 0;
   state.cliffTimer = 0;
   state.cliffInterval = 7800;
   state.shieldHits = 0;
@@ -67,11 +78,10 @@
   powerups.length = 0;
   coins.length = 0;
   cannonballs.length = 0;
-  pets.length = 0;
+  roads.length = 0;
   state.particles.length = 0;
   state.sparks.length = 0;
   state.skidMarks.length = 0;
-  state.nextPetScore = petSpawnEveryScore;
 
   player.y = playerGroundY;
   player.x = playerRunX;
@@ -91,7 +101,18 @@ function triggerGameOver() {
   if (!state.running) {
     return;
   }
+  if (state.tutorial) {
+    retryLesson();
+    return;
+  }
+  setBossAudio(null);
   state.running = false;
+  if (!state.developerRun && Math.floor(state.score) > state.highScore) {
+    state.highScore = Math.floor(state.score);
+    saveHighScore(state.highScore);
+  }
+  alarmAudio.pause();
+  dreamAudio.pause();
   state.deathReviewActive = true;
   state.deathReviewReadyAt = performance.now() + 650;
   state.downPressed = false;
@@ -106,6 +127,10 @@ function dismissDeathReview() {
   }
   if (performance.now() < state.deathReviewReadyAt) {
     return false;
+  }
+  if (state.developerRun) {
+    openDeveloperMenu();
+    return true;
   }
   state.deathReviewActive = false;
   state.deathReviewReadyAt = 0;
@@ -128,15 +153,26 @@ function addSecretCharge(amount) {
     }
     return;
   }
+  const wasReady = state.secretReady;
   state.secretCharge = Math.min(skill.chargeMax, state.secretCharge + amount);
   state.secretReady = state.secretCharge >= skill.chargeMax;
+  if (!wasReady && state.secretReady) {
+    playShieldPickupSound();
+    flashRunner("技能就绪 · E");
+  }
   if (typeof updateSecretProgressBar === "function") {
     updateSecretProgressBar();
   }
 }
 
 function useChargedSkill() {
+  if (state.tutorial) return;
+  if (!state.running || state.paused || state.boss?.attack?.biteAt != null) return;
   const skill = getCurrentCharacterConfig();
+  if (state.sceneTransitionPhase !== "none" && (skill.skillType === "dream" || skill.skillType === "dash")) {
+    flashRunner("换景后可用 · 能量保留", "#ffe197");
+    return;
+  }
   if (skill.skillType === "passive" || skill.skillType === "slideCharge") {
     return;
   }
@@ -160,7 +196,7 @@ function useChargedSkill() {
 }
 
 function hasDoubleScore() {
-  return performance.now() < state.doubleScoreUntil;
+  return state.elapsed < state.doubleScoreUntil;
 }
 
 function getScoreMultiplier() {
@@ -188,7 +224,8 @@ function activateDoubleScore() {
 
   state.secretReady = false;
   state.secretCharge = 0;
-  state.doubleScoreUntil = performance.now() + doubleScoreDurationMs;
+  playSkillAudio();
+  state.doubleScoreUntil = state.elapsed + doubleScoreDurationMs;
   if (typeof updateSecretProgressBar === "function") {
     updateSecretProgressBar();
   }
@@ -256,10 +293,10 @@ function tryUseReviveFan() {
 
   state.wdFanActive = false;
   state.wdReviveUsed = true;
-  state.wdReviveInvincibleUntil = performance.now() + wdReviveInvincibleMs;
+  state.wdReviveInvincibleUntil = state.elapsed + wdReviveInvincibleMs;
   state.downPressed = false;
-  player.x = playerRunX;
-  player.y = playerGroundY;
+  if (!state.boss) player.x = playerRunX;
+  player.y = safeLandingY();
   player.vy = 0;
   player.onGround = true;
   player.jumpsUsed = 0;
@@ -274,7 +311,7 @@ function tryUseReviveFan() {
 }
 
 function hasReviveInvincible() {
-  const now = performance.now();
+  const now = state.elapsed;
   return now < state.wdReviveInvincibleUntil || now < state.ljwLandingInvincibleUntil;
 }
 
@@ -289,6 +326,7 @@ function activateLjwDash() {
     state.paused ||
     !state.secretReady ||
     state.inSecretRealm ||
+    state.ljwDashActive ||
     state.sceneTransitionPhase !== "none"
   ) {
     return;
@@ -320,8 +358,8 @@ function finishLjwDash() {
   state.ljwDashDistance = 0;
   state.speed = state.ljwDashSavedSpeed;
   state.prevSpeed = state.speed;
-  state.ljwLandingInvincibleUntil = performance.now() + ljwLandingInvincibleMs;
-  player.y = playerGroundY;
+  state.ljwLandingInvincibleUntil = state.elapsed + ljwLandingInvincibleMs;
+  player.y = safeLandingY();
   player.vy = 0;
   player.onGround = true;
   player.jumpsUsed = 0;
@@ -338,7 +376,6 @@ function clearLjwDashLandingZone() {
   const centerX = hb.x + hb.w * 0.5;
   const centerY = hb.y + hb.h * 0.5;
   removeDangerItemsNearPoint(obstacles, centerX, centerY, ljwDashClearRadius);
-  removeDangerItemsNearPoint(cliffs, centerX, groundY, ljwDashClearRadius);
   removeDangerItemsNearPoint(cannonballs, centerX, centerY, ljwDashClearRadius);
 }
 
@@ -346,8 +383,8 @@ function removeDangerItemsNearPoint(items, centerX, centerY, radius) {
   const radiusSq = radius * radius;
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
-    const itemCenterX = item.x + (item.w || item.r * 2 || 0) * 0.5;
-    const itemCenterY = item.y + (item.h || item.r * 2 || 0) * 0.5;
+    const itemCenterX = item.r ? item.x : item.x + item.w / 2;
+    const itemCenterY = item.r ? item.y : item.y + item.h / 2;
     const dx = itemCenterX - centerX;
     const dy = itemCenterY - centerY;
     if (dx * dx + dy * dy <= radiusSq) {
@@ -360,7 +397,6 @@ function clearReviveDangerZone() {
   const left = player.x - 120;
   const right = player.x + 520;
   removeDangerItemsInRange(obstacles, left, right);
-  removeDangerItemsInRange(cliffs, left, right);
   removeDangerItemsInRange(cannonballs, left, right);
 }
 
@@ -389,30 +425,31 @@ function enterSecretRealm() {
     return;
   }
 
+  startSecretRealm();
+}
+
+function startSecretRealm() {
   state.inSecretRealm = true;
   state.secretReady = false;
   state.secretCharge = 0;
   state.secretDistance = 0;
   state.secretCoinTimer = 0;
   state.secretSavedSceneIndex = state.sceneIndex;
+  state.sandstormUntil = state.sandstormWarningUntil = 0;
+  alarmAudio.pause();
   state.sceneIndex = secretSceneIndex >= 0 ? secretSceneIndex : state.sceneIndex;
   state.sceneTransitionPhase = "none";
-  state.sceneWorldFrozen = false;
-  state.sceneTunnelVisible = false;
-  state.sceneTransitionDarkness = 0;
   obstacles.length = 0;
   cliffs.length = 0;
   powerups.length = 0;
   cannonballs.length = 0;
   coins.length = 0;
-  pets.length = 0;
+  roads.length = 0;
   state.shieldHits = 0;
   state.shieldUntil = 0;
   state.shieldVisual = "ring";
-  if (typeof addSecretCoinColumn === "function") {
-    for (let i = 0; i < 8; i += 1) {
-      addSecretCoinColumn(canvas.width + 40 + i * secretCoinSpacing);
-    }
+  for (let i = 0; i < 8; i++) {
+    addSecretCoinColumn(canvas.width + 40 - i * secretCoinSpacing);
   }
   playDreamAudio();
   updateScore();
@@ -422,6 +459,7 @@ function enterSecretRealm() {
 }
 
 function exitSecretRealm() {
+  dreamAudio.pause();
   if (!state.inSecretRealm) {
     return;
   }
@@ -429,10 +467,6 @@ function exitSecretRealm() {
   state.secretDistance = 0;
   state.secretCoinTimer = 0;
   state.sceneIndex = state.secretSavedSceneIndex;
-  state.nextSceneScore = Math.max(
-    state.nextSceneScore,
-    Math.floor(state.distance / sceneSwitchEveryScore) * sceneSwitchEveryScore + sceneSwitchEveryScore
-  );
   coins.length = 0;
   updateScore();
   if (typeof updateSecretProgressBar === "function") {
@@ -441,7 +475,7 @@ function exitSecretRealm() {
 }
 
 function hasShield() {
-  return state.shieldHits > 0 && performance.now() < state.shieldUntil;
+  return state.shieldHits > 0 && state.elapsed < state.shieldUntil;
 }
 
 function consumeShield() {
@@ -458,7 +492,7 @@ function activateShield(durationMs = shieldDurationMs, visual = "ring", soundTyp
     return;
   }
   state.shieldHits = 1;
-  state.shieldUntil = performance.now() + shieldDuration;
+  state.shieldUntil = state.elapsed + shieldDuration;
   state.shieldVisual = visual;
   if (soundType === "skill") {
     playSkillAudio();
@@ -485,12 +519,25 @@ function addCsySlideCharge(deltaMs) {
   }
 }
 
+function queuePlunge() {
+  if (player.onGround) return;
+  const attack = state.boss?.attack;
+  if ((attack?.type === "drum" && attack.stomps < drums.count) ||
+      (attack?.type === "core" && !attack.scored)) attack.plunge = true;
+}
+
 function jump() {
+  if (state.tutorial?.feedback === "retry") return;
   if (!state.running || state.paused || player.jumpsUsed >= getCurrentMaxJumps()) {
     return;
   }
   const airborneJump = player.jumpsUsed > 0;
   const consumesCsyTripleJump = state.characterId === "csy" && player.jumpsUsed === 2 && state.secretReady;
+  if (hasLjwDash() || state.boss?.attack?.biteAt != null) return;
+  player.slideBlend = 0;
+  state.lastJumpAt = state.elapsed;
+  player.jumpFromY = player.y;
+  flashRunner("", "#81fff3");
   player.vy = airborneJump ? doubleJumpPower : jumpPower;
   player.onGround = false;
   player.jumpsUsed += 1;
@@ -503,4 +550,3 @@ function jump() {
   }
   playJumpSound(airborneJump);
 }
-

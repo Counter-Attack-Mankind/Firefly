@@ -1,7 +1,10 @@
-﻿function update(deltaMs) {
+function update(deltaMs) {
   if (!state.running) {
     return;
   }
+  if (state.tutorial && updateLessonFeedback(deltaMs)) return;
+  state.elapsed += deltaMs;
+  if (state.elapsed > state.comboUntil) state.combo = 0;
   if (!hasShield() && state.shieldHits > 0) {
     consumeShield();
   }
@@ -13,17 +16,22 @@
   state.prevSpeed = state.speed;
   if (ljwDashing) {
     state.speed = Math.max(state.speed, ljwDashSpeed);
+  } else if (!state.tutorial) {
+    state.speed += 0.00008 * deltaMs * (1 - state.speed / 13.5);
   }
-  updatePets(deltaMs, dt);
+  state.scroll += state.speed * dt;
+  advanceTerrain(state.speed * dt);
 
   let currentGravity = gravity;
-  if (state.downPressed && !player.onGround && player.vy > -1) {
+  // A tap during ascent takes effect at the apex of the jump.
+  if (state.downPressed) queuePlunge();
+  if ((state.downPressed || state.boss?.attack?.plunge) && !player.onGround && player.vy > -1) {
     currentGravity += fastFallAccel;
   }
 
-  const wasOnGround = player.onGround;
+  const previousY = player.y;
   if (ljwDashing) {
-    const hover = Math.sin(performance.now() * 0.009) * 6;
+    const hover = Math.sin(state.elapsed * 0.009) * 6;
     player.vy = 0;
     player.y = ljwDashFlyY + hover;
     player.onGround = false;
@@ -34,36 +42,8 @@
     player.y += player.vy * dt;
   }
 
-  const hb = playerHitbox();
-  // 更严格：如果命中框左右任一位置在悬崖缺口内，就视为“无落脚点”。
-  const leftFootX = hb.x + hb.w * 0.25;
-  const rightFootX = hb.x + hb.w * 0.75;
-  const groundSolidNow = invincible || (isSolidGroundAt(leftFootX) && isSolidGroundAt(rightFootX));
-
-  if (ljwDashing) {
-    player.onGround = false;
-  } else if (groundSolidNow) {
-    if (player.y >= playerGroundY) {
-      player.y = playerGroundY;
-      player.vy = 0;
-      player.onGround = true;
-      player.jumpsUsed = 0;
-      if (!wasOnGround) {
-        player.landRecover = 1;
-      }
-    } else {
-      player.onGround = false;
-    }
-  } else {
-    player.onGround = false;
-    // 掉落失败：进入悬崖缺口后，脚部下探到地面以下即判定失败
-    if (player.vy > 0 && player.y >= groundY + 8) {
-      if (!tryUseReviveFan()) {
-        triggerGameOver();
-      }
-    }
-  }
-
+  if (!ljwDashing) resolveFloor(previousY, invincible);
+  if (!state.running || state.tutorial?.feedback === "retry") return;
   const targetSlide = player.onGround && state.downPressed ? 1 : 0;
   // === 滑铲特效：灰尘拖尾、火花、地面划痕 ===
 if (player.onGround && player.slideBlend > 0.45 && state.running) {
@@ -113,12 +93,13 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
   }
 }
 
+  if (targetSlide && player.slideBlend === 0) state.lastSlideAt = state.elapsed;
   if (targetSlide > player.slideBlend) {
     player.slideBlend = Math.min(1, player.slideBlend + 0.18 * dt);
-  } else {
+  } else if (targetSlide < player.slideBlend) {
     player.slideBlend = Math.max(0, player.slideBlend - 0.14 * dt);
   }
-  if (state.characterId === "csy" && targetSlide > 0 && player.slideBlend > 0.45) {
+  if (!state.tutorial && state.characterId === "csy" && targetSlide > 0 && player.slideBlend > 0.45) {
     addCsySlideCharge(deltaMs);
   }
 
@@ -131,41 +112,22 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
     state.dayDirection = 1;
   }
 
-  const maxSpeed = 13.5;   // ❗降低上限
-  const accel = 0.00008;   // ❗减缓增长
-  state.speed += accel * deltaMs * (1 - state.speed / maxSpeed);
-  const sceneTransitionActive = state.inSecretRealm ? false : updateSceneTransition(deltaMs, dt);
-  updateScore();
-
-  if (sceneTransitionActive) {
-    player.runCycle += dt * (0.12 + state.speed * 0.01);
-    if (player.landRecover > 0) {
-      player.landRecover = Math.max(0, player.landRecover - 0.09 * dt);
+  player.runCycle += dt * (0.11 + state.speed * 0.014);
+  player.landRecover = Math.max(0, player.landRecover - 0.09 * dt);
+  if (state.tutorial) {
+    if (state.boss && (!state.tutorial.feedback || state.boss.phase === "retreat")) {
+      updateBossChase(deltaMs, previousY);
     }
-    return;
-  }
-
-    // === 每1000分(米)生成一个宠物拾取物 ===
-  if (Math.floor(state.score) >= state.nextPetScore) {
-    const hasPetPickupOnField = pets.some((p) => p.type === "pickup");
-    const hasCompanion = hasPetCompanion();
-
-    if (!hasPetPickupOnField && !hasCompanion) {
-      addPetPickup();
-    }
-
-    state.nextPetScore += petSpawnEveryScore;
-  }
-
-  // 降低跑步肢体晃动频率（之前节奏偏快、偏剧烈）
-  player.runCycle += dt * (0.09 + state.speed * 0.0085);
-  if (player.landRecover > 0) {
-    player.landRecover = Math.max(0, player.landRecover - 0.09 * dt);
+    if (state.tutorial.feedback === "retry") return;
+  } else if (!state.inSecretRealm && !ljwDashing) {
+    updateBossChase(deltaMs, previousY);
+    if (!state.running) return;
+    updateSceneFade(deltaMs);
   }
 
   if (state.inSecretRealm) {
     updateSecretRealmCoins(dt);
-  } else {
+  } else if (!state.tutorial && state.sceneTransitionPhase === "none") {
     state.obstacleTimer += deltaMs;
     if (state.obstacleTimer >= state.obstacleInterval) {
       state.obstacleTimer = 0;
@@ -176,7 +138,7 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
     state.cliffTimer += deltaMs;
     if (state.cliffTimer >= state.cliffInterval) {
       state.cliffTimer = 0;
-      addCliff();
+      addTerrain();
       // 随着速度提升更密集
       state.cliffInterval = 6200 - Math.min(2200, (state.speed - 6.6) * 180) + Math.random() * 2600;
     }
@@ -188,57 +150,19 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
       state.powerupInterval = 15000 + Math.random() * 9000;
     }
 
-    // 前 1000m 不加入导弹，避免开局同时学习跳跃/下铲/导弹。
-    if (state.distance > 1000) {
+    // 前 400m 不加入导弹，避免开局同时学习跳跃/下铲/导弹。
+    if (state.distance > 400) {
       state.cannonTimer += deltaMs;
       if (state.cannonTimer >= state.cannonInterval && cannonballs.length < 1) {
-        state.cannonTimer = 0;
-        addCannonball();
-        state.cannonInterval = getNextCannonInterval();
+        if (addCannonball()) {
+          state.cannonTimer = 0;
+          state.cannonInterval = getNextCannonInterval();
+        } else {
+          state.cannonTimer = state.cannonInterval - 300;
+        }
       }
     } else {
       state.cannonTimer = 0;
-    }
-  }
-
-  for (const cloud of clouds) {
-    cloud.x -= cloud.s * dt * (0.65 + state.speed * 0.03);
-    if (cloud.x + cloud.w < -20) {
-      cloud.x = canvas.width + Math.random() * 180;
-      cloud.y = 20 + Math.random() * 130;
-    }
-  }
-  for (const hill of hills) {
-    hill.x -= dt * (0.4 + state.speed * 0.08);
-    if (hill.x + hill.w < -20) {
-      hill.x = canvas.width + Math.random() * 120;
-      hill.w = 180 + Math.random() * 120;
-      hill.h = 40 + Math.random() * 48;
-    }
-  }
-
-  for (const m of farMountains) {
-    m.x -= dt * (state.speed * 0.08 + 0.18) * m.p;
-    if (m.x + m.w < -80) {
-      m.x = canvas.width + Math.random() * 300;
-      m.w = 240 + Math.random() * 180;
-      m.h = 70 + Math.random() * 90;
-      m.p = 0.14 + Math.random() * 0.18;
-    }
-  }
-  for (const tree of trees) {
-    tree.x -= dt * (1 + state.speed * 0.14);
-    if (tree.x < -20) {
-      tree.x = canvas.width + Math.random() * 100;
-      tree.h = 20 + Math.random() * 34;
-    }
-  }
-
-  for (let i = cliffs.length - 1; i >= 0; i -= 1) {
-    const c = cliffs[i];
-    c.x -= state.speed * dt;
-    if (c.x + c.w < -40) {
-      cliffs.splice(i, 1);
     }
   }
 
@@ -249,13 +173,12 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
       coins.splice(i, 1);
       continue;
     }
-    if (isCoinInvalid(c)) {
+    if (!c.trail && isCoinInvalid(c)) {
       coins.splice(i, 1);
       continue;
     }
-    if (hasPetCompanion() || ljwDashing) {
-      applyCoinMagnet(c, dt, ljwDashing);
-    }
+    const captured = ljwDashing && applyCoinMagnet(c, dt);
+    if (!ljwDashing) c.trail = null;
     const hb = playerHitbox();
     const cx = c.x;
     const cy = c.y;
@@ -263,14 +186,9 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
     const closestY = Math.max(hb.y, Math.min(cy, hb.y + hb.h));
     const dx = cx - closestX;
     const dy = cy - closestY;
-    if (dx * dx + dy * dy < c.r * c.r) {
-      state.score += coinBonus * getScoreMultiplier();
-      if (!c.secret) {
-        addSecretCharge(secretChargePerCoin);
-      }
-      playCoinSound();
+    if (captured || dx * dx + dy * dy < c.r * c.r) {
+      collectCoin(c);
       coins.splice(i, 1);
-      updateScore();
     }
   }
 
@@ -295,7 +213,7 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
       continue;
     }
     if (o.type === "sandstorm") {
-      const now = performance.now();
+      const now = state.elapsed;
       if (state.sandstormTriggeredThisDesert) {
         continue;
       }
@@ -312,68 +230,72 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
       }
       continue;
     }
-    if (ljwDashing && o.type === "lowbar" && isObstacleColliding(o)) {
+    if (o.challenge) updateChallenge(o, invincible);
+    const boxes = o.challenge ? challengeBoxes(o) : [getObstacleCollisionBox(o)];
+    const hitbox = playerHitbox();
+    const hit = boxes.some(box => box.x + box.w >= player.x - 12 && isColliding(hitbox, box));
+    if (ljwDashing && (o.challenge || isSlideRequiredObstacle(o)) && hit) {
       obstacles.splice(i, 1);
       playShieldBreakSound();
       continue;
     }
-        if (!invincible && isObstacleColliding(o)) {
+    if (invincible || o.protected) {
+      o.perfect = false;
+      continue;
+    }
+    if (hit) {
       if (hasShield()) {
         consumeShield();
         playShieldBreakSound();
         obstacles.splice(i, 1);
       } else {
-        if (!tryUseReviveFan()) {
-          triggerGameOver();
-        }
+        if (!tryUseReviveFan()) triggerGameOver();
+        return;
       }
-    }
-  }
-
-      // === 炮弹运动 & 碰撞 ===
-for (let i = cannonballs.length - 1; i >= 0; i--) {
-  const c = cannonballs[i];
-  const now = performance.now();
-
-// 预警阶段（1秒）
-if (c.warning) {
-  if (now - c.spawnTime > 1000) {
-    c.warning = false;
-  }
-  continue;
-}
-
-  // 飞行
-  c.x -= c.speed * dt;
-
-  const halfW = (c.hitW || c.r * 2) / 2;
-  const halfH = (c.hitH || c.r * 2) / 2;
-
-  if (c.x + (c.w || halfW * 2) / 2 < -20) {
-    cannonballs.splice(i, 1);
-    continue;
-  }
-
-  // 碰撞
-  const hb = playerHitbox();
-  if (
-    !invincible &&
-    hb.x < c.x + halfW &&
-    hb.x + hb.w > c.x - halfW &&
-    hb.y < c.y + halfH &&
-    hb.y + hb.h > c.y - halfH
-  ) {
-        if (hasShield()) {
-      consumeShield();
-      playShieldBreakSound();
-      cannonballs.splice(i, 1);
+    } else if (o.challenge) {
+      boxes.forEach((box, i) => trackDodge(o.dodges[i], box, box.high));
     } else {
-      if (!tryUseReviveFan()) {
-        triggerGameOver();
-      }
+      trackDodge(o, boxes[0], isSlideRequiredObstacle(o));
     }
   }
-}
+
+  for (let i = cannonballs.length - 1; i >= 0; i--) {
+    const c = cannonballs[i];
+    if (c.warning) {
+      if (state.elapsed - c.spawnTime > 1000) {
+        c.warning = false;
+        playChaseEffect("launch");
+      }
+      continue;
+    }
+    c.x -= c.speed * dt;
+    if (c.x + c.w / 2 < -20) {
+      cannonballs.splice(i, 1);
+      continue;
+    }
+    const box = cannonHitbox(c);
+    if (invincible) {
+      c.perfect = false;
+      continue;
+    }
+    if (isColliding(playerHitbox(), box)) {
+      if (hasShield()) {
+        consumeShield();
+        playShieldBreakSound();
+        cannonballs.splice(i, 1);
+      } else {
+        if (!tryUseReviveFan()) triggerGameOver();
+        return;
+      }
+    } else {
+      trackDodge(c, box, c.y < groundY - 60);
+    }
+  }
+  if (!state.running) return;
+  if (state.tutorial) {
+    checkLessonPassed();
+    return;
+  }
   const runDistance = (0.05 + state.speed * 0.015) * dt;
   state.distance += runDistance;
   if (ljwDashing) {
@@ -392,12 +314,16 @@ if (c.warning) {
 
 }
 
+function cannonHitbox(c) {
+  return { x: c.x - c.hitW / 2, y: c.y - c.hitH / 2, w: c.hitW, h: c.hitH };
+}
+
 function playerHitbox() {
   if (player.slideBlend > 0.45) {
     return {
-      x: player.x - 32,
+      x: player.x - 39,
       y: player.y - 48,
-      w: 118,
+      w: 83,
       h: 46
     };
   }
@@ -411,18 +337,9 @@ function playerHitbox() {
   };
 }
 
-function isObstacleColliding(obstacle) {
-  const box = getObstacleCollisionBox(obstacle);
-  const isPassedByPlayer = (box) => box.x + box.w < player.x - 12;
-  if (isPassedByPlayer(box)) {
-    return false;
-  }
-  return isColliding(playerHitbox(), box);
-}
-
 function getObstacleCollisionBox(obstacle) {
   if (obstacle.type === "lowbar") {
-    return getLowbarCollisionBox(obstacle);
+    return obstacle;
   }
   if (obstacle.type === "spike") {
     return {
@@ -440,23 +357,10 @@ function getObstacleCollisionBox(obstacle) {
       h: Math.max(10, obstacle.h - 8)
     };
   }
-  if (obstacle.type === "lanternSwing") {
-    const swing = getLanternSwingOffset(obstacle);
-    return {
-      x: obstacle.x + obstacle.w * 0.5 + swing - 19,
-      y: groundY - 146,
-      w: 38,
-      h: 58
-    };
-  }
-  if (obstacle.type === "spikedMace") {
-    const swing = getLanternSwingOffset(obstacle);
-    return {
-      x: obstacle.x + obstacle.w * 0.5 + swing - 25,
-      y: groundY - 152,
-      w: 50,
-      h: 50
-    };
+  if (obstacle.type === "lanternSwing" || obstacle.type === "spikedMace") {
+    const { x, y } = swingPose(obstacle);
+    const w = obstacle.type === "lanternSwing" ? 38 : 48;
+    return { x: x - w / 2, y: y - 25, w, h: 50 };
   }
   if (obstacle.type === "palaceGate") {
     return {
@@ -469,197 +373,59 @@ function getObstacleCollisionBox(obstacle) {
   return obstacle;
 }
 
-function updateSceneTransition(deltaMs, dt) {
-  if (
-    state.sceneTransitionPhase === "none" &&
-    state.distance >= state.nextSceneScore
-  ) {
-    beginSceneGate();
-  }
-
-  if (state.sceneTransitionPhase === "none") {
-    return false;
-  }
-
-  state.sceneTunnelVisible = true;
-
-  if (state.sceneTransitionPhase === "gate") {
-    state.sceneWorldFrozen = false;
-    state.sceneTunnelX -= state.speed * dt;
-    removeEntitiesNearTunnel(70);
-    const readyDistance = state.sceneTunnelX - (player.x + player.headSize * 0.5);
-    if (readyDistance <= sceneTunnelEnterDistance && isPathToTunnelClear()) {
-      beginSceneApproach();
-      return true;
-    }
-    state.sceneTransitionDarkness = 0;
-    return false;
-  }
-
-  state.sceneWorldFrozen = true;
-  player.vy = 0;
-  player.y = playerGroundY;
-  player.onGround = true;
-  player.jumpsUsed = 0;
-  player.slideBlend = Math.max(0, player.slideBlend - 0.22 * dt);
-
-  if (state.sceneTransitionPhase === "approach") {
-    const targetX = state.sceneTunnelX + sceneTunnelWidth * 0.5;
-    player.x = Math.min(targetX, player.x + sceneApproachSpeed * dt);
-    const progress = Math.max(0, Math.min(1, (player.x - playerRunX) / (targetX - playerRunX)));
-    state.sceneTransitionDarkness = Math.pow(progress, 2) * 0.75;
-
-    if (player.x >= targetX - 2) {
-      state.sceneTransitionPhase = "dark";
-      state.sceneTransitionTimer = 0;
-    }
-    return true;
-  }
-
-  if (state.sceneTransitionPhase === "dark") {
-    state.sceneTransitionTimer += deltaMs;
-    const t = Math.min(1, state.sceneTransitionTimer / sceneDarkenMs);
-    state.sceneTransitionDarkness = 0.75 + t * 0.2;
-
-    if (t >= 1) {
-      completeSceneSwitch();
-    }
-    return true;
-  }
-
-  if (state.sceneTransitionPhase === "brighten") {
-    state.sceneTransitionTimer += deltaMs;
-    const t = Math.min(1, state.sceneTransitionTimer / sceneBrightenMs);
-    state.sceneTransitionDarkness = Math.max(0, (1 - t) * 0.95);
-    player.x = playerRunX;
-    player.y = playerGroundY;
-
-    if (t >= 1) {
-      state.sceneTransitionPhase = "none";
-      state.sceneWorldFrozen = false;
-      state.sceneTunnelVisible = false;
-      state.sceneTransitionDarkness = 0;
-    }
-    return true;
-  }
-
-  if (state.sceneTransitionPhase === "exit") {
-    state.sceneTransitionTimer += deltaMs;
-    const t = Math.min(1, state.sceneTransitionTimer / sceneBrightenMs);
-    const startX = state.sceneTunnelX + sceneTunnelWidth * 0.5;
-    player.x = startX + (playerRunX - startX) * t;
-    player.y = playerGroundY;
-    player.vy = 0;
-    player.onGround = true;
-    state.sceneTransitionDarkness = Math.max(0, (1 - t) * 0.95);
-
-    if (t >= 1) {
-      state.sceneTransitionPhase = "none";
-      state.sceneWorldFrozen = false;
-      state.sceneTunnelVisible = false;
-      state.sceneTransitionDarkness = 0;
-    }
-    return true;
-  }
-
-  return true;
+function collectCoin(coin) {
+  state.collected++;
+  state.combo++;
+  state.bestCombo = Math.max(state.bestCombo, state.combo);
+  state.comboUntil = state.elapsed + comboWindowMs;
+  state.score += coinBonus * getScoreMultiplier();
+  const bonus = state.combo % 10 === 0
+    ? Math.round(Math.min(state.combo, 50) * getScoreMultiplier()) : 0;
+  state.score += bonus;
+  state.comboBonus += bonus;
+  flashRunner(bonus ? `连收 ×${state.combo}  +${bonus}` : "", "#ffdb67", coin.x, coin.y);
+  if (!coin.secret) addSecretCharge(1);
+  playCoinSound();
 }
 
-function beginSceneGate() {
-  state.sceneTransitionPhase = "gate";
-  state.sceneTransitionTimer = 0;
-  state.sceneWorldFrozen = false;
-  state.sceneTunnelVisible = true;
-  state.sceneTunnelX = sceneTunnelSpawnX;
-  state.sceneTransitionDarkness = 0;
-  removeEntitiesNearTunnel();
+// Check the last action at the leading edge, pay only after clearing the trailing edge.
+function trackDodge(hazard, box, slide) {
+  if (state.tutorial) return;
+  if (hazard.checked === undefined && box.x <= player.x + player.headSize / 2) {
+    const since = state.elapsed - (slide ? state.lastSlideAt : state.lastJumpAt);
+    const evading = slide ? player.slideBlend > 0.45 :
+      !player.onGround && player.y <= box.y && player.jumpFromY > box.y;
+    hazard.checked = true;
+    hazard.perfect = evading && since <= perfectDodgeWindowMs;
+  }
+  if (!hazard.perfect || box.x + box.w >= player.x - 32) return;
+  hazard.perfect = false;
+  const bonus = Math.round(perfectDodgeBonus * getScoreMultiplier());
+  state.perfectCount++;
+  state.perfectBonus += bonus;
+  state.score += bonus;
+  flashRunner(`完美闪避  +${bonus}`, "#82ffef");
+  playTone(720, 160, "triangle", 0.08, 1440);
 }
 
-function beginSceneApproach() {
-  state.sceneTransitionPhase = "approach";
-  state.sceneTransitionTimer = 0;
-  state.sceneWorldFrozen = true;
-  state.sceneTransitionDarkness = 0;
-  removeEntitiesNearTunnel();
-}
-
-function completeSceneSwitch() {
-  state.distance = Math.max(state.distance, state.nextSceneScore);
+function updateSceneFade(deltaMs) {
+  if (state.boss?.phase === "escaped") {
+    state.boss = null;
+    state.sceneTransitionPhase = "fade";
+    state.sceneTransitionTimer = 0;
+  }
+  if (state.sceneTransitionPhase !== "fade") return;
+  state.sceneTransitionTimer += deltaMs;
+  if (state.sceneTransitionTimer < sceneFadeMs) return;
   state.sceneIndex = state.nextSceneIndex;
-  state.sandstormUntil = 0;
-  state.sandstormWarningUntil = 0;
-  state.sandstormTriggeredThisDesert = getCurrentSceneTheme().id !== "desert" ? state.sandstormTriggeredThisDesert : false;
-  state.lastSceneSwitchScore = state.distance;
-  state.nextSceneScore += sceneSwitchEveryScore;
   state.nextSceneIndex = pickNextSceneIndex(state.sceneIndex);
-  state.sceneTransitionPhase = "exit";
+  state.nextSceneDistance = state.distance + sceneLength;
+  state.nextChallengeDistance = state.distance + 65;
+  state.challengeCount = 0;
+  state.sandstormTriggeredThisDesert = false;
+  state.obstacleTimer = state.cliffTimer = state.cannonTimer = 0;
   state.sceneTransitionTimer = 0;
-  state.sceneTunnelVisible = true;
-  state.sceneTunnelX = sceneTunnelExitX;
-  player.x = state.sceneTunnelX + sceneTunnelWidth * 0.5;
-  player.y = playerGroundY;
-  state.sceneExitSafeUntil = state.distance + sceneExitSafeScore;
-  removeEntitiesNearTunnel();
-}
-
-function isPathToTunnelClear() {
-  const left = player.x + 20;
-  const right = state.sceneTunnelX + sceneTunnelWidth + 10;
-  return (
-    !hasRectInRange(obstacles, left, right) &&
-    !hasRectInRange(powerups, left, right) &&
-    !hasRectInRange(pets.filter((p) => p.type === "pickup"), left, right) &&
-    !hasCircleInRange(coins, left, right) &&
-    !hasCircleInRange(cannonballs, left, right) &&
-    !hasCliffNearRange(left, right, 0)
-  );
-}
-
-function hasRectInRange(items, left, right) {
-  return items.some((item) => item.x + (item.w || 0) > left && item.x < right);
-}
-
-function hasCircleInRange(items, left, right) {
-  return items.some((item) => item.x + (item.r || 0) > left && item.x - (item.r || 0) < right);
-}
-
-function removeEntitiesNearTunnel(radius = sceneTunnelClearRadius) {
-  const left = state.sceneTunnelX - radius;
-  const right = state.sceneTunnelX + sceneTunnelWidth + radius;
-  removeRectsInRange(obstacles, left, right);
-  removeRectsInRange(powerups, left, right);
-  removeRectsInRange(pets, left, right);
-  removeCirclesInRange(coins, left, right);
-  removeCirclesInRange(cannonballs, left, right);
-  for (let i = cliffs.length - 1; i >= 0; i -= 1) {
-    const c = cliffs[i];
-    if (c.x + c.w > left && c.x < right) {
-      cliffs.splice(i, 1);
-    }
-  }
-}
-
-function removeRectsInRange(items, left, right) {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i];
-    if (item.type === "companion") continue;
-    const itemLeft = item.x;
-    const itemRight = item.x + (item.w || item.r * 2 || 0);
-    if (itemRight > left && itemLeft < right) {
-      items.splice(i, 1);
-    }
-  }
-}
-
-function removeCirclesInRange(items, left, right) {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i];
-    const itemLeft = item.x - (item.r || 0);
-    const itemRight = item.x + (item.r || 0);
-    if (itemRight > left && itemLeft < right) {
-      items.splice(i, 1);
-    }
-  }
+  state.sceneTransitionPhase = "none";
 }
 
 function pickNextSceneIndex(currentIndex) {
@@ -670,29 +436,31 @@ function pickNextSceneIndex(currentIndex) {
   return sceneOrder[(currentOrderIndex + 1) % sceneOrder.length];
 }
 
-function applyCoinMagnet(coin, dt, boosted = false) {
-  const hb = playerHitbox();
-  const targetX = hb.x + hb.w * 0.5;
-  const targetY = hb.y + hb.h * 0.45;
-  const dx = targetX - coin.x;
-  const dy = targetY - coin.y;
-  const distSq = dx * dx + dy * dy;
-  const radius = boosted ? ljwDashMagnetRadius : petCoinMagnetRadius;
-  const speed = boosted ? ljwDashMagnetSpeed : petCoinMagnetSpeed;
-  const radiusSq = radius * radius;
+function magnetMouth() {
+  return { x: player.x + 107, y: player.y - 8 + Math.sin(state.elapsed / 140) * 6 };
+}
 
-  if (distSq > radiusSq || distSq <= 0.001) {
-    return;
-  }
-
-  const dist = Math.sqrt(distSq);
-  const pull = speed * dt * (1 - dist / radius + 0.55);
-  coin.x += dx * Math.min(1, pull);
-  coin.y += dy * Math.min(1, pull);
+function applyCoinMagnet(coin, dt) {
+  const target = magnetMouth();
+  const dx = target.x - coin.x;
+  const dy = target.y - coin.y;
+  const distance = Math.hypot(dx, dy);
+  if (!coin.trail && distance > ljwDashMagnetRadius) return false;
+  if (distance < 21) return true;
+  coin.trail ??= [];
+  coin.trail.push({ x: coin.x, y: coin.y });
+  if (coin.trail.length > 10) coin.trail.shift();
+  const progress = Math.max(0, 1 - distance / ljwDashMagnetRadius);
+  const pull = Math.min(1, dt * (0.09 + ljwDashMagnetSpeed * progress ** 2));
+  const curl = dt * (1 - progress) * 0.11 * (dy > 0 ? -1 : 1);
+  coin.x += dx * pull - dy * curl;
+  coin.y += dy * pull + dx * curl;
+  return Math.hypot(target.x - coin.x, target.y - coin.y) < 21;
 }
 
 function isCoinInvalid(coin) {
   const size = coin.r * 2;
+  if (coin.overGap) return isRectOverObstacles(coin.x - coin.r, coin.y - coin.r, size, size);
   return !canSpawnCollectibleRect(
     coin.x - coin.r,
     coin.y - coin.r,
@@ -769,6 +537,7 @@ function hasCliffNearX(x, padding = 1000) {
 }
 
 function hasCliffNearRange(startX, endX, padding = 1000) {
+  if (roads.some(r => endX + padding > r.x && startX - padding < r.x + r.w)) return true;
   for (const c of cliffs) {
     if (endX + padding > c.x && startX - padding < c.x + c.w) {
       return true;
@@ -826,7 +595,7 @@ function updateSecretRealmCoins(dt) {
   state.secretCoinTimer += state.speed * dt;
   while (state.secretCoinTimer >= secretCoinSpacing) {
     state.secretCoinTimer -= secretCoinSpacing;
-    addSecretCoinColumn(canvas.width + 80 + state.secretCoinTimer);
+    addSecretCoinColumn(canvas.width + 40 - state.secretCoinTimer + state.speed * dt);
   }
 }
 
