@@ -7,14 +7,15 @@ const courseChallenges = {
 };
 const gridWidth = 46;
 const gongHeight = 203;
-const windCenter = 12;
+// The visibly blue area spans 20 physics frames at every running speed.
+const windCenter = 10;
 
 function spawnChallenge(scene, x, highFirst = false) {
   const speed = state.speed;
   const w = scene === "city" ? speed * 54 + gridWidth : scene === "maze" ? speed * 36 + 68 : speed * 42;
   const obstacle = {
     ...courseChallenges[scene], x, w, y: 0, h: groundY, spacing: speed,
-    highFirst, liveGate: null, openedAt: null, windAt: null, passed: false, protected: false,
+    highFirst, liveGate: null, openedAt: null, windAt: null, missed: false, passed: false, protected: false,
     dodges: [{}, {}]
   };
   obstacles.push(obstacle);
@@ -50,8 +51,20 @@ function nextGridGate(o) {
   return challengeBoxes(o).find(box => box.x + box.w >= player.x - 32);
 }
 
-function inWindColumn(o, travel = 0) {
-  return Math.abs(o.x - travel + o.spacing * windCenter - player.x) <= o.spacing * 12;
+function inWindColumn(o) {
+  const offset = player.x - o.x;
+  return offset >= 0 && offset <= o.spacing * windCenter * 2;
+}
+
+// Sample the column at the actual press, before the course scrolls again.
+function takeWindJump() {
+  const wind = obstacles.find(o => o.type === "wind" && !o.passed && o.windAt == null && inWindColumn(o));
+  if (!wind) return;
+  wind.windAt = state.elapsed;
+  // A low entry at the leading edge needs extra lift to clear the far lip.
+  const lowEntry = Math.max(0, 1 - (playerGroundY - player.y) / 155);
+  player.vy = jumpPower - 4.5 * lowEntry;
+  playChaseEffect("wind");
 }
 
 function challengeCue(o) {
@@ -64,8 +77,8 @@ function challengeCue(o) {
     if (gate.high) return frames <= 29 && !state.downPressed ? "slide" : "";
   }
   if (o.type === "wind") {
-    // Input takes effect after the next scroll step.
-    if (player.jumpsUsed === 1 && frames <= 0 && inWindColumn(o, state.speed)) return "second";
+    if (o.windAt == null && player.jumpsUsed > 0 && player.jumpsUsed < getCurrentMaxJumps() &&
+        inWindColumn(o)) return "second";
     return player.onGround && frames <= 23 && frames > 0 ? "first" : "";
   }
   return player.onGround && frames <= 25 && frames > 0 ? "now" : "";
@@ -85,17 +98,21 @@ function challengeHint(o) {
     if (o.x + 66 < player.x) return "错过铜锣";
     return cue ? "↑ 起跳撞锣" : player.onGround ? "↑ 跳起撞响铜锣" : "瞄准金锣";
   }
-  if (cue === "second") return "↑ 再跳，借风飞跃";
+  if (o.missed) return "错过蓝色风眼";
+  if (cue === "second") return "↑ 蓝区再跳！";
   if (cue === "first") return "↑ 现在起跳";
   if (o.windAt != null) return "乘风飞跃";
-  if (player.jumpsUsed > 1) return "等待落地";
-  if (player.jumpsUsed === 1 && o.x < player.x) return "↑ 补跳越过流沙";
-  return player.onGround ? "↑↑ 二段跳过流沙" : "等风眼亮起再跳";
+  if (player.jumpsUsed >= getCurrentMaxJumps()) return "起跳过早，错过风眼";
+  return player.onGround ? "↑ 跳起，蓝区再跳" : "等蓝区亮起再跳";
 }
 
 function updateChallenge(o, invincible) {
   if (o.passed) return;
-  if (invincible && o.x <= player.x + 60 && o.x + o.w >= player.x - 32) o.protected = true;
+  if (o.type === "wind" && o.windAt == null && o.x + o.spacing * windCenter * 2 < player.x) {
+    o.missed = true;
+    return;
+  }
+  if (invincible && o.type !== "wind" && o.x <= player.x + 60 && o.x + o.w >= player.x - 32) o.protected = true;
   if (o.protected) return;
   if (o.type === "grid") {
     const gate = nextGridGate(o);
@@ -109,14 +126,9 @@ function updateChallenge(o, invincible) {
     o.openedAt = state.elapsed;
     playChaseEffect("gong");
   }
-  if (o.type === "wind" && o.windAt == null && player.jumpsUsed === 2 && player.vy < -15 && inWindColumn(o)) {
-    o.windAt = state.elapsed;
-    player.vy = jumpPower;
-    playChaseEffect("wind");
-  }
   if (o.x + o.w >= player.x - 32) return;
   o.passed = true;
-  if (state.tutorial || (o.type === "wind" && o.windAt == null)) return;
+  if (state.tutorial) return;
   const bonus = Math.round(80 * getScoreMultiplier());
   state.score += bonus;
   flashRunner(o.name + "  +" + bonus, "#ffec8a");

@@ -120,7 +120,7 @@ function showSettlement(score) {
   }
 
   document.getElementById("runStats").textContent =
-    `${getCurrentCharacterConfig().name}   ·   ${Math.floor(state.distance)} m   ·   金币 ${state.collected}   ·   最高连收 ${state.bestCombo}   ·   本机最佳 ${state.highScore}\n连收奖励 +${state.comboBonus}   ·   完美闪避 ${state.perfectCount} 次 +${state.perfectBonus}   ·   逃脱 ${state.bossEscapes} 次`;
+    `${getCurrentCharacterConfig().name}   ·   ${Math.floor(state.distance)} m   ·   金币 ${state.collected}   ·   最高连收 ${state.bestCombo}   ·   本机最佳 ${state.highScore}\n连收奖励 +${state.comboBonus}   ·   惊险！${state.perfectCount} 次 +${state.perfectBonus}   ·   逃脱 ${state.bossEscapes} 次`;
   const tenthScore = getTenthScore();
   const canRank = finalScore > 0 && (leaderboardEntries.length < 10 || finalScore > tenthScore);
   const board = online ? "在线榜" : "本机榜";
@@ -163,6 +163,7 @@ async function loadLeaderboard() {
     renderLeaderboard(data.entries || []);
     setLeaderboardStatus("");
   } catch (_error) {
+    online = false;
     renderLeaderboard(localScores());
     setLeaderboardStatus("排行榜服务暂不可用，分数会先保存在本机。");
   }

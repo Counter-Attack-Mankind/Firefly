@@ -4,11 +4,24 @@ function courseEndX() {
     .flatMap(items => items.map(item => item.x + (item.w ?? item.r))));
 }
 
+function addHighBridge(x, w) {
+  const road = { x, w, height: forkHeight, fork: true };
+  roads.push(road);
+  // Separate objects so the common terrain scroll moves each exactly once.
+  cliffs.push({ x, w, bridge: true });
+  return road;
+}
+
+function bridgeJumpDue(road) {
+  const frames = (road.x - player.x) / state.speed;
+  return player.onGround && frames > 0 && frames <= 24;
+}
+
 function addTerrain() {
   if (cannonballs.length) return;
   const speed = state.speed;
   const x = Math.max(canvas.width + 410, courseEndX() + speed * 45);
-  // Alternate terrain with regular gaps. Vary the length and spacing of each route.
+  // Alternate suspended bridges, raised ground and short gaps.
   const kind = ["fork", "rise", "gap", "rise", "fork", "gap"][state.cliffCount++ % 6];
   if (kind === "gap") {
     const gap = { x, w: 110 + Math.random() * 52 };
@@ -20,17 +33,14 @@ function addTerrain() {
   const fork = kind === "fork";
   const height = fork ? forkHeight : stepHeight;
   const width = Math.round(speed * ((fork ? 172 : 116) + Math.random() * 38));
-  const road = { x: fork ? x : x + 108, w: width, height, fork };
-  roads.push(road);
+  const road = fork ? addHighBridge(x, width) : { x: x + 108, w: width, height };
+  if (!fork) roads.push(road);
   const end = road.x + width;
   if (fork) {
-    // The high route has a hurdle and a denser reward line. The low route stays open.
+    // Only the suspended deck supports the player and its coin trail.
     const center = x + width * 0.54;
     const hurdle = { type: "block", x: center - 26, w: 52, h: 48, y: groundY - height - 47 };
     obstacles.push(hurdle);
-    for (let px = x + 8; px < end; px += 88) {
-      placeRouteCoin(px, playerGroundY - 38, true);
-    }
     for (let i = 0; i < 5; i++) {
       const t = 3 + i * 4;
       placeRouteCoin(x + (t - 18) * speed, jumpCoinY(t, 0), true);
@@ -83,6 +93,7 @@ function safeLandingY() {
   // Fill gaps only around a forced landing. Keep raised ground and its collision intact.
   for (let i = cliffs.length - 1; i >= 0; i--) {
     const c = cliffs[i];
+    if (c.bridge) continue;
     if (c.x < player.x + 320 && c.x + c.w > player.x - 80) {
       cliffs.splice(i, 1);
       if (c.to && state.characterId === "ljw") {
@@ -93,13 +104,13 @@ function safeLandingY() {
     }
   }
   const road = roadAt(player.x);
-  return playerGroundY - (road && !road.fork ? road.height : 0);
+  return playerGroundY - (road?.height ?? 0);
 }
 
 function resolveFloor(previousY, invincible) {
   const road = roadAt(player.x);
   const top = playerGroundY - (road?.height ?? 0);
-  const high = road && (previousY <= top + 0.01 || (!road.fork && invincible));
+  const high = road && (previousY <= top + 0.01 || invincible);
   // Bridges are one-way. The face of a raised landmass blocks a missed jump.
   if (road && !road.fork && !high) {
     if (!tryUseReviveFan()) triggerGameOver();

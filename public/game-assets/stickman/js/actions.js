@@ -169,6 +169,11 @@ function useChargedSkill() {
   if (state.tutorial) return;
   if (!state.running || state.paused || state.boss?.attack?.biteAt != null) return;
   const skill = getCurrentCharacterConfig();
+  if ((skill.skillType === "dash" || skill.skillType === "dream") &&
+      obstacles.some(o => o.type === "wind" && !o.passed)) {
+    flashRunner("借风飞跃后可用 · 能量保留", "#81efff");
+    return;
+  }
   if (state.sceneTransitionPhase !== "none" && (skill.skillType === "dream" || skill.skillType === "dash")) {
     flashRunner("换景后可用 · 能量保留", "#ffe197");
     return;
@@ -282,7 +287,7 @@ function activateReviveFan() {
   }
 }
 
-function tryUseReviveFan() {
+function tryUseReviveFan(retryWind = null) {
   if (
     state.characterId !== "wd" ||
     !state.wdFanActive ||
@@ -301,7 +306,19 @@ function tryUseReviveFan() {
   player.onGround = true;
   player.jumpsUsed = 0;
   player.slideBlend = 0;
-  clearReviveDangerZone();
+  if (retryWind) {
+    // Retry the wind jump without compressing the course behind it.
+    const start = retryWind.x;
+    const rewind = player.x + state.speed * 66 - start;
+    for (const items of [obstacles, roads, cliffs, coins, powerups]) {
+      for (const item of items) if (item.x >= start) item.x += rewind;
+    }
+    retryWind.missed = false;
+    retryWind.dodges = [{}, {}];
+    flashRunner("复活扇 · 重试风廊", "#7beaff");
+  } else {
+    clearReviveDangerZone();
+  }
   playShieldBreakSound();
   updateScore();
   if (typeof updateSecretProgressBar === "function") {
@@ -403,6 +420,7 @@ function clearReviveDangerZone() {
 function removeDangerItemsInRange(items, left, right) {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
+    if (item.type === "wind") continue;
     const itemLeft = item.x - (item.r || 0);
     const itemRight = item.x + (item.w || item.r * 2 || 0);
     if (itemRight > left && itemLeft < right) {
@@ -541,6 +559,7 @@ function jump() {
   player.vy = airborneJump ? doubleJumpPower : jumpPower;
   player.onGround = false;
   player.jumpsUsed += 1;
+  if (airborneJump) takeWindJump();
   if (consumesCsyTripleJump) {
     state.secretReady = false;
     state.secretCharge = 0;

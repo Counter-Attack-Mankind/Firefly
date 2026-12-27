@@ -185,77 +185,6 @@ function drawLjwDashPlayer() {
   ctx.restore();
 }
 
-function drawCsyForceField() {
-  if (state.characterId !== "csy" || !state.secretReady) {
-    return;
-  }
-  const now = state.elapsed;
-  const hb = playerHitbox();
-  const cx = hb.x + hb.w * 0.5;
-  const baseY = hb.y + hb.h * 0.92;
-  const coreY = hb.y + hb.h * 0.48;
-  const pulse = 1 + Math.sin(now * 0.008) * 0.08;
-  ctx.save();
-  ctx.translate(-player.x, -player.y - 1);
-  ctx.globalCompositeOperation = "screen";
-  const grad = ctx.createRadialGradient(cx, coreY, 8, cx, coreY, 78 * pulse);
-  grad.addColorStop(0, "rgba(255, 244, 214, 0.18)");
-  grad.addColorStop(0.32, "rgba(248, 113, 113, 0.18)");
-  grad.addColorStop(0.72, "rgba(220, 38, 38, 0.1)");
-  grad.addColorStop(1, "rgba(127, 29, 29, 0)");
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.ellipse(cx, coreY, 54 * pulse, 82 * pulse, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  for (let i = 0; i < 12; i += 1) {
-    const t = i / 11;
-    const side = i % 2 === 0 ? -1 : 1;
-    const seed = i * 1.73;
-    const wave = Math.sin(now * 0.012 + seed);
-    const rootX = cx + (t - 0.5) * 46;
-    const flameH = (58 + (i % 4) * 11 + wave * 10) * pulse;
-    const flameW = 13 + (i % 3) * 4;
-    const tipX = rootX + side * (18 + Math.abs(wave) * 14);
-    const tipY = baseY - flameH;
-    const innerAlpha = 0.34 + Math.max(0, wave) * 0.18;
-    const outerAlpha = 0.2 + Math.max(0, -wave) * 0.12;
-
-    ctx.fillStyle = `rgba(220, 38, 38, ${outerAlpha})`;
-    ctx.beginPath();
-    ctx.moveTo(rootX - flameW, baseY);
-    ctx.quadraticCurveTo(rootX - flameW * 2.1, baseY - flameH * 0.42, tipX, tipY);
-    ctx.quadraticCurveTo(rootX + flameW * 2.1, baseY - flameH * 0.46, rootX + flameW, baseY);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = `rgba(248, 113, 113, ${innerAlpha})`;
-    ctx.beginPath();
-    ctx.moveTo(rootX - flameW * 0.42, baseY - 4);
-    ctx.quadraticCurveTo(rootX - flameW, baseY - flameH * 0.34, tipX, tipY + flameH * 0.2);
-    ctx.quadraticCurveTo(rootX + flameW, baseY - flameH * 0.36, rootX + flameW * 0.42, baseY - 4);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.strokeStyle = `rgba(255, 180, 120, ${0.18 + 0.08 * Math.sin(now * 0.015)})`;
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
-  for (let i = 0; i < 5; i += 1) {
-    const offset = (i - 2) * 16;
-    ctx.beginPath();
-    ctx.moveTo(cx + offset, baseY - 6);
-    ctx.quadraticCurveTo(
-      cx + offset * 0.7 + Math.sin(now * 0.01 + i) * 16,
-      coreY + 8,
-      cx + offset * 0.35,
-      hb.y + 10 + Math.cos(now * 0.009 + i) * 8
-    );
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 function drawPdhGuard(alpha) {
   const pulse = Math.sin(state.elapsed * 0.008);
   const low = player.slideBlend > 0.45;
@@ -292,7 +221,6 @@ function drawPlayer() {
   const tuck = player.onGround ? 0 : Math.min(1, Math.max(0, (200 - player.y) / 68));
   ctx.save();
   ctx.translate(player.x, player.y + 1);
-  drawCsyForceField();
   const headSize = player.headSize;
   const shield = hasShield();
   const guard = shield && state.shieldVisual === "pdh";
@@ -648,7 +576,12 @@ function drawGameOver() {
   if (state.deathReviewActive) {
     ctx.fillText("本局结束 · " + Math.floor(state.score) + " 分", canvas.width / 2, 54);
     ctx.font = "18px Microsoft YaHei";
-    ctx.fillText("跑过 " + Math.floor(state.distance) + " 米    /    收集 " + state.collected + " 枚金币", canvas.width / 2, 86);
+    const info = obstacles.some(o => o.type === "wind" && o.missed)
+      ? "错过风眼 · 进入蓝色区域再按跳跃"
+      : roadAt(player.x)?.fork && player.y > playerGroundY
+        ? "桥下悬空 · 在断崖前跳上高桥"
+        : "跑过 " + Math.floor(state.distance) + " 米    /    收集 " + state.collected + " 枚金币";
+    ctx.fillText(info, canvas.width / 2, 86);
     const ready = performance.now() >= state.deathReviewReadyAt;
     const message = state.developerRun ? "R 重测  ·  点击画面选择测试场景" : "R 重开  ·  点击画面或按其他键查看战报";
     ctx.fillText(ready ? message : " ", canvas.width / 2, 118);

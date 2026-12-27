@@ -1,5 +1,4 @@
 import { setMaxListeners } from "node:events";
-import cloudflare from "@astrojs/cloudflare";
 import { unified } from "@astrojs/markdown-remark";
 import mdx from "@astrojs/mdx";
 import sitemap from "@astrojs/sitemap";
@@ -53,12 +52,6 @@ import { collectUsedFontCssVars } from "./src/utils/fontHelper.ts";
 if (process.env.NODE_ENV === "development") {
 	setMaxListeners(20);
 }
-
-const adapter = process.env.CF_WORKERS
-	? cloudflare({
-			prerenderEnvironment: "node",
-		})
-	: undefined;
 
 const collapsibleText = {
 	en: ["Show more", "Show less", "Code block expanded", "Code block collapsed"],
@@ -122,7 +115,9 @@ export default defineConfig({
 			});
 	})(),
 
-	adapter,
+	// Keep the custom leaderboard Worker in wrangler.jsonc. The Cloudflare
+	// adapter generates an assets-only deployment for a fully prerendered site.
+	output: "static",
 
 	// 图像优化配置
 	image: {

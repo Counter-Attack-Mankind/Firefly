@@ -6,7 +6,7 @@ const lessons = [
   { type: "gap", name: "断桥", scene: "city", gap: 130 },
   { type: "rise", name: "跳上高台", scene: "city", gap: 108, to: stepHeight },
   { type: "fall", name: "跳下高台", scene: "city", gap: 132, from: stepHeight },
-  { type: "fork", name: "岔路", scene: "city" },
+  { type: "fork", name: "悬空高桥", scene: "city" },
   { type: "lowShot", name: "低位炮弹", scene: "city", shot: true },
   { type: "highShot", name: "高位炮弹", scene: "city", shot: true, slide: true },
   courseChallenges.city,
@@ -71,8 +71,7 @@ function startLesson(index, retry = false) {
     practice.target = { x, w: lesson.gap, from, to };
     cliffs.push(practice.target);
   } else if (type === "fork") {
-    practice.target = { x, w: 480, height: forkHeight, fork: true };
-    roads.push(practice.target);
+    practice.target = addHighBridge(x, 480);
   } else {
     practice.target = {
       type, x, w, h, y: slide ? 0 : groundY + 1 - h, sceneId: scene,
@@ -94,7 +93,7 @@ function retryLesson() {
 function finishLesson() {
   const practice = state.tutorial;
   const acted = practice.lesson.slide ? state.lastSlideAt : state.lastJumpAt;
-  if (acted < practice.checkpoint.elapsed && practice.lesson.type !== "fork") {
+  if (acted < practice.checkpoint.elapsed || (practice.lesson.type === "wind" && practice.target.windAt == null)) {
     retryLesson();
     return;
   }
@@ -181,7 +180,8 @@ function lessonCue() {
   if (target.warning || target.x + target.w < player.x - 20) return "";
   const frames = (target.x - player.x) / (target.speed || state.speed);
   if (lesson.gap) return frames <= (lesson.from ? 11 : 12) ? "now" : "";
-  const lead = slide ? 20 : type === "fork" ? 18 : 21;
+  if (type === "fork") return bridgeJumpDue(target) ? "now" : "";
+  const lead = slide ? 20 : 21;
   return frames <= lead && frames > -4 ? "now" : "";
 }
 
@@ -222,7 +222,7 @@ function updateTutorialPanel() {
   const touch = state.mobileControls;
   let hint = lesson.slide ? (touch ? "↓ 按住下铲" : "↓ 按住 S 或 ↓") :
     (touch ? "↑ 点跳跃" : "↑ 按空格或点击画面");
-  if (lesson.type === "fork") hint = "↑ 跳上层  /  直跑走下层";
+  if (lesson.type === "fork") hint = practice.target.x > player.x ? "下方悬空，跳上高桥" : "沿高桥跑到对岸";
   if (!lesson.slide && !player.onGround) hint = "等待落地";
   if (lesson.type === "salvo" || lesson.type === "fins") {
     if (player.jumpsUsed === 1) hint = "等第二个箭头亮起";
@@ -236,7 +236,7 @@ function updateTutorialPanel() {
   }
   if (cue === "first") hint = "↑ 现在起跳";
   else if (cue === "second") hint = "↑ 再跳一次！";
-  else if (cue && lesson.type !== "fork") hint = "现在 " + hint;
+  else if (cue) hint = lesson.type === "fork" ? "↑ 现在跳上高桥" : "现在 " + hint;
   if (lesson.type === "drum") {
     const attack = state.boss?.attack;
     hint = attack?.biteAt != null ? "漏踩了！年兽追上来了" :
@@ -260,9 +260,10 @@ function updateTutorialPanel() {
   if (feedback === "retry") hint = "↶ 重试  " + (["salvo", "fins"].includes(lesson.type) ? "↑ 等第二次提示再跳" :
     lesson.slide ? "↓ 提前按住，过后再松" : "↑ 等提示亮起再跳");
   if (feedback === "retry" && lesson.type === "drum") hint = "↶ 重试  起跳接下铲，连续三次";
+  if (feedback === "retry" && lesson.type === "fork") hint = "↶ 桥下是深坑，看到箭头跳上高桥";
   if (feedback === "retry" && lesson.type === "core") hint = "↶ 重试  空中按下铲，对准青色晶核";
   if (feedback === "retry" && lesson.challenge) {
-    hint = "↶ 重试  " + ({ grid: "先跳过矮网，再按住下铲", gong: "起跳碰响金锣才能开闸", wind: "在青色风眼中再跳一次" })[lesson.type];
+    hint = "↶ 重试  " + ({ grid: "先跳过矮网，再按住下铲", gong: "起跳碰响金锣才能开闸", wind: "进入蓝色区域后再跳一次" })[lesson.type];
   }
   if (feedback === "pass") hint = index + 1 === lessons.length ? "✓ 教学完成，返回主页" : "✓ 通过";
   const label = document.getElementById("lessonName");

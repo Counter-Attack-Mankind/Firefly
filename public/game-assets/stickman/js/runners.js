@@ -376,19 +376,72 @@ function drawRunnerHat(g, id, look, phase) {
   }
 }
 
-function drawRunnerPortrait(g, character, portrait, phase) {
+function drawRunnerPortrait(g, character, phase) {
+  const portrait = headImages[character.id];
   const crop = character.headCrop;
   const size = player.headSize * crop.scale;
   if (portrait.complete && portrait.naturalWidth) {
     g.drawImage(portrait, -size / 2, -size / 2 + crop.offsetY, size, size);
   } else {
-    paintDot(g, 0, 0, 21, drawingInk);
+    // A slow first load or a missing file still has a face under the hat.
+    paintDot(g, 0, 0, 19, "#ffcd9e", drawingInk);
+    for (const x of [-5, 9]) paintDot(g, x, 1, 1.8, drawingInk);
+    paintLine(g, "#993843", 1.6, -2, 8, 2, 10, 7, 8);
   }
   drawRunnerHat(g, character.id, runnerLooks[character.id], phase);
 }
 
+// Red wakes follow the heels. Tilting the same stream down on the third
+// impulse makes the release visible even after the charge meter empties.
+function drawCsyFlame(g, leg, phase, charge, burstAge, sliding) {
+  const burst = Math.max(0, 1 - burstAge / 420);
+  const power = Math.max(sliding || charge >= 1 ? charge : 0, burst);
+  if (power <= 0) return;
+  const wave = Math.sin(phase * 1.6);
+  const length = (sliding ? 112 : 80) * (0.32 + 0.68 * power) + wave * 8 + burst * 34;
+  g.save();
+  g.translate(sliding ? -29 : leg.foot[0] - 4, leg.foot[1] + 1);
+  g.rotate((sliding ? 0.06 : 0.24) - 1.43 * burst);
+  g.globalAlpha *= Math.min(1, power * 1.45);
+  const glow = g.createRadialGradient(-18, 0, 3, -18, 0, 50);
+  glow.addColorStop(0, "#ff9f24be");
+  glow.addColorStop(0.4, "#ff251e80");
+  glow.addColorStop(1, "#ff093200");
+  g.fillStyle = glow;
+  g.fillRect(-68, -50, 100, 100);
+  const fire = g.createLinearGradient(-length, 0, 0, 0);
+  fire.addColorStop(0, "#fe07342b");
+  fire.addColorStop(0.34, "#fc0034");
+  fire.addColorStop(0.74, "#ff3c0a");
+  fire.addColorStop(1, "#ffbd28");
+  for (let i = 0; i < 3; i++) {
+    const reach = length * [1, 0.73, 0.43][i];
+    const h = (7 + power * 6) * (1 - i * 0.29);
+    const curl = (Math.sin(phase * 1.9 + i * 0.8) - 0.72) * h;
+    g.fillStyle = i === 0 ? fire : i === 1 ? "#ff8b13" : "#fff6a6";
+    g.beginPath();
+    g.moveTo(3, 2);
+    g.bezierCurveTo(-7, -h * 1.6, -reach * 0.29, -h / 3, -reach * 0.58, -h * 1.5);
+    g.quadraticCurveTo(-reach * 0.48, -h * 0.47, -reach * 0.32, -h * 0.26);
+    g.bezierCurveTo(-reach * 0.61, curl - 8, -reach * 0.67, curl + 8, -reach, curl);
+    g.bezierCurveTo(-reach * 0.72, curl + h, -reach * 0.42, 0, -reach * 0.6, h * 0.75);
+    g.quadraticCurveTo(-reach * 0.38, h * 0.4, -reach * 0.32, h * 0.22);
+    g.quadraticCurveTo(-9, h, 3, 2);
+    g.fill();
+  }
+  for (let i = 0; i < 9; i++) {
+    const t = (i * 0.376 + phase * 0.17) % 1;
+    const x = -t * (length + 34);
+    const y = -(8 + (i * 13 % 29)) * t + 6 * Math.sin(i + phase);
+    paintLine(g, i % 2 ? "#ff522a" : "#ffdb68", 2.4 - 2 * t, x, y, x - 8 * (1 - t), y - 2);
+  }
+  g.restore();
+}
+
 // Start at the feet and leave the transform at the head for equipped effects.
-function drawRunner(g, phase, airborne, sliding, landing, tuck = 0, character = getCurrentCharacterConfig(), portrait = headImage, velocity = player.vy) {
+function drawRunner(g, phase, airborne, sliding, landing, tuck = 0, velocity = player.vy,
+    charge = state.secretCharge / csySlideChargeMax, burstAge = player.jumpsUsed === 3 ? state.elapsed - state.lastJumpAt : Infinity) {
+  const character = getCurrentCharacterConfig();
   const id = character.id;
   const look = runnerLooks[id];
   phase *= look.cadence;
@@ -400,8 +453,13 @@ function drawRunner(g, phase, airborne, sliding, landing, tuck = 0, character = 
   const shoulder = sliding ? [-23, -22] : [lean, hip - Math.sqrt(look.back ** 2 - lean ** 2)];
   g.lineCap = g.lineJoin = "round";
   drawRunnerGear(g, id, look, hip, shoulder, phase, sliding);
+  const legs = [-1, 1].map(side => runnerLegPose(look, cycle, side, hip, airborne, sliding, tuck, fall));
+  if (id === "csy") {
+    drawCsyFlame(g, legs[0], phase, charge, burstAge, sliding);
+    if (!sliding) drawCsyFlame(g, legs[1], phase + Math.PI, charge, burstAge, false);
+  }
   for (const side of [-1, 1]) {
-    const leg = runnerLegPose(look, cycle, side, hip, airborne, sliding, tuck, fall);
+    const leg = legs[side < 0 ? 0 : 1];
     const arm = runnerArmPose(id, look, phase, side, shoulder, airborne, sliding, tuck);
     drawRunnerLeg(g, id, look, hip, leg, side < 0);
     if (side > 0) drawRunnerCoat(g, id, look, hip, shoulder, sliding);
@@ -409,7 +467,7 @@ function drawRunner(g, phase, airborne, sliding, landing, tuck = 0, character = 
   }
   g.translate(sliding ? -33 : shoulder[0] + 2 + 5 * tuck, sliding ? -26 : shoulder[1] - 21 + 12 * tuck);
   g.rotate(sliding ? -0.3 : 0.035 + Math.sin(phase) * 0.046 + tuck * 0.36);
-  drawRunnerPortrait(g, character, portrait, phase);
+  drawRunnerPortrait(g, character, phase);
 }
 
 // Flying uses the same fitted jacket, boots and portrait as the running pose.
@@ -461,7 +519,7 @@ function drawFlightPose(g, time) {
   }, false);
   g.translate(49, -28);
   g.rotate(-0.09 - 0.06 * kick);
-  drawRunnerPortrait(g, getCurrentCharacterConfig(), headImage, phase);
+  drawRunnerPortrait(g, getCurrentCharacterConfig(), phase);
   g.restore();
 }
 

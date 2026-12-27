@@ -26,7 +26,7 @@ import { url } from "@/utils/url-utils";
       <iframe
         id="stickman-game-frame"
         title="火柴人 2D 跑酷"
-        src={url("/game-assets/stickman/index.html?v=dune5")}
+        src={url("/game-assets/stickman/index.html?v=ember6")}
         tabindex="0"
         loading="eager"
         allow="autoplay; fullscreen"
@@ -212,12 +212,23 @@ import { url } from "@/utils/url-utils";
     frame.contentWindow?.focus();
   });
 
-  if (playerNameInput) {
-    playerNameInput.value = sanitizePlayerName(localStorage.getItem(leaderboardNameKey));
-    playerNameInput.addEventListener("input", () => {
-      localStorage.setItem(leaderboardNameKey, sanitizePlayerName(playerNameInput.value));
-    });
+  function syncPlayerName() {
+    if (!playerNameInput || document.activeElement === playerNameInput) return;
+    try {
+      playerNameInput.value = sanitizePlayerName(localStorage.getItem(leaderboardNameKey));
+    } catch {
+      // Private browsing can disable storage while the online board is available.
+    }
   }
+
+  syncPlayerName();
+  playerNameInput?.addEventListener("input", () => {
+    try {
+      localStorage.setItem(leaderboardNameKey, sanitizePlayerName(playerNameInput.value));
+    } catch {
+      // The player can still enter a name at settlement.
+    }
+  });
 
   desktopFullscreenButton?.addEventListener("click", async () => {
     if (!shell) {
@@ -296,7 +307,8 @@ import { url } from "@/utils/url-utils";
       window.setTimeout(loadLeaderboard, 600);
       return;
     }
-    if (event.data?.type === "stickman:leaderboard") {
+    if (event.source === frame?.contentWindow && event.data?.type === "stickman:leaderboard") {
+      syncPlayerName();
       renderLeaderboard(event.data.entries || []);
       setLeaderboardStatus(event.data.local ? "本机榜 · 在线服务暂不可用" : "在线榜");
     }

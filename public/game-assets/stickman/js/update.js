@@ -234,6 +234,12 @@ for (let i = state.skidMarks.length - 1; i >= 0; i--) {
     const boxes = o.challenge ? challengeBoxes(o) : [getObstacleCollisionBox(o)];
     const hitbox = playerHitbox();
     const hit = boxes.some(box => box.x + box.w >= player.x - 12 && isColliding(hitbox, box));
+    // Missing the wind is a fall, including when a high arc clears the sand.
+    if (o.type === "wind" && o.windAt == null && (o.missed || hit)) {
+      o.missed = true;
+      if (!tryUseReviveFan(o)) triggerGameOver();
+      return;
+    }
     if (ljwDashing && (o.challenge || isSlideRequiredObstacle(o)) && hit) {
       obstacles.splice(i, 1);
       playShieldBreakSound();
@@ -404,7 +410,7 @@ function trackDodge(hazard, box, slide) {
   state.perfectCount++;
   state.perfectBonus += bonus;
   state.score += bonus;
-  flashRunner(`完美闪避  +${bonus}`, "#82ffef");
+  flashRunner(`惊险！+${bonus}`, "#82ffef");
   playTone(720, 160, "triangle", 0.08, 1440);
 }
 

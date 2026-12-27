@@ -89,7 +89,6 @@ const characterConfigs = {
     name: "LSJ",
     assetBase: "character/lsj",
     headSrc: "character/lsj/lsj.png",
-    fallbackHeadSrc: "character_move/lsj.png",
     headCrop: { x: 0, y: 0, w: 1, h: 1, scale: 1, offsetY: 0 },
     skillType: "dream",
     skillName: "秘境能量",
@@ -105,7 +104,6 @@ const characterConfigs = {
     name: "PDH",
     assetBase: "character/pdh",
     headSrc: "character/pdh/pdh.png",
-    fallbackHeadSrc: "character_move/pdh.png",
     shieldSkillImageSrc: "character/pdh/pdh_skill.png",
     fallbackShieldSkillImageSrc: "character_move/pdh_skill.png",
     headCrop: { x: 0, y: 0, w: 1, h: 1, scale: 1, offsetY: 5 },
@@ -123,7 +121,6 @@ const characterConfigs = {
     name: "JS",
     assetBase: "character/js",
     headSrc: "character/js/js.png",
-    fallbackHeadSrc: "character_move/js.png",
     headCrop: { x: 0.08, y: 0, w: 0.84, h: 0.74, scale: 1.08, offsetY: 6 },
     skillType: "doubleScore",
     skillName: "双倍能量",
@@ -139,7 +136,6 @@ const characterConfigs = {
     name: "WD",
     assetBase: "character/wd",
     headSrc: "character/wd/wd.png",
-    fallbackHeadSrc: "character_move/lsj.png",
     fanSkillImageSrc: "character/wd/skill.png",
     headCrop: { x: 0, y: 0, w: 1, h: 1, scale: 1, offsetY: 0 },
     skillType: "revive",
@@ -156,7 +152,6 @@ const characterConfigs = {
     name: "LJW",
     assetBase: "character/ljw",
     headSrc: "character/ljw/ljw.png",
-    fallbackHeadSrc: "character_move/lsj.png",
     headCrop: { x: 0, y: 0, w: 1, h: 1, scale: 1, offsetY: 0 },
     skillType: "dash",
     skillName: "飞行冲刺",
@@ -172,7 +167,6 @@ const characterConfigs = {
     name: "CSY",
     assetBase: "character/csy",
     headSrc: "character/csy/csy.png",
-    fallbackHeadSrc: "character_move/lsj.png",
     headCrop: { x: 0, y: 0, w: 1, h: 1, scale: 1, offsetY: 0 },
     skillType: "slideCharge",
     skillName: "体育生沉淀",
@@ -181,11 +175,18 @@ const characterConfigs = {
     readyText: "三段跳已就绪",
     chargingText: "下铲充能三段跳",
     skillDescription: "无主动释放。通过地面下铲充能，充满后获得一次三段跳机会；护盾持续时间多 2 秒。",
-    intro: "异于常人的能力者，三段跳蓄力完成后会散发微弱红色力场。"
+    intro: "下铲蓄满能量，赤焰随步，第三跳爆发。"
   }
 };
 
-const headImage = new Image();
+// Cards, preview and gameplay keep the same decoded image for each runner.
+const headImages = Object.fromEntries(Object.values(characterConfigs).map(character => {
+  const image = new Image();
+  image.fetchPriority = "high";
+  image.decoding = "sync";
+  image.src = character.headSrc;
+  return [character.id, image];
+}));
 const cannonballs = [];
 const rpgDrawWidth = 68;
 const rpgDrawHeight = 32;
@@ -225,9 +226,6 @@ const bgmAudio = new Audio("audio/bgm.mp3");
 bgmAudio.preload = "auto";
 bgmAudio.loop = true;
 bgmAudio.volume = 0.42;
-
-//头像载入
-headImage.src = characterConfigs.lsj.headSrc;
 
 let audioCtx = null;
 let audioUnlocked = false;

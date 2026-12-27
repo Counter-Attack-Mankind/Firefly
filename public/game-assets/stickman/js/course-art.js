@@ -308,8 +308,14 @@ const courseArt = (() => {
       box(x - 64, y + 29, 128, 27, "#12162eea", 8);
       ctx.font = "bold 14px Microsoft YaHei";
       ctx.textAlign = "center";
-      ctx.fillStyle = "#adffec";
-      ctx.fillText("跳上层  /  跑下层", x, y + 48);
+      const due = bridgeJumpDue(r);
+      ctx.fillStyle = due ? "#fff49a" : "#adffec";
+      ctx.fillText(due ? "↑ 现在起跳" : "↑ 跳上高桥", x, y + 48);
+      const arrowY = y + 94 + 4 * Math.sin(state.elapsed * 0.012);
+      for (const dy of [0, 13]) {
+        paintLine(ctx, "#15152c", 8, x - 15, arrowY + dy, x, arrowY - 12 + dy, x + 15, arrowY + dy);
+        paintLine(ctx, ctx.fillStyle, 4, x - 15, arrowY + dy, x, arrowY - 12 + dy, x + 15, arrowY + dy);
+      }
     }
   }
 

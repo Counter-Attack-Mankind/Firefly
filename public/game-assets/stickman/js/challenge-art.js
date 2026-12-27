@@ -230,8 +230,22 @@ function drawWindCorridor(o) {
   // Rising eddies and a pair of revolving crescents show the second impulse.
   const age = o.windAt == null ? 0 : (state.elapsed - o.windAt) / 550;
   const lit = challengeCue(o) === "second";
+  // The two blue edges are exactly the limits used by inWindColumn().
   ctx.save();
-  ctx.translate(center, -149);
+  ctx.translate(center, 0);
+  ctx.scale(center / 80, 1);
+  const column = ctx.createLinearGradient(0, -274, 0, -14);
+  column.addColorStop(0, "#159bff00");
+  column.addColorStop(0.45, lit ? "#00a7ff96" : "#007bff6a");
+  column.addColorStop(1, "#0287ffcc");
+  ctx.fillStyle = column;
+  ctx.fillRect(-80, -274, 160, 257);
+  for (const edge of [-80, 80]) {
+    paintLine(ctx, lit ? "#9cffff" : "#51caff", lit ? 3 : 2, edge, -215, edge, -18);
+  }
+  paintLine(ctx, lit ? "white" : "#7beaff", 4, -80, -18, 80, -18);
+  ctx.save();
+  ctx.translate(0, -149);
   ctx.scale(0.61, 1);
   const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, 148);
   glow.addColorStop(0, lit ? "#50fff69e" : "#39eee96e");
@@ -242,7 +256,7 @@ function drawWindCorridor(o) {
   ctx.save();
   for (let i = 0; i < 19; i++) {
     const t = (i / 19 + time / 1020) % 1;
-    const x = center + Math.sin(i * 23 + t * 5) * 65;
+    const x = Math.sin(i * 23 + t * 5) * 65;
     const y = -18 - t * 218;
     ctx.globalAlpha = Math.sin(t * Math.PI);
     paintLine(ctx, "#caffdf", 3, x, y, x + 3, y - 8);
@@ -251,11 +265,12 @@ function drawWindCorridor(o) {
     const t = (time / 985 + i / 5) % 1;
     ctx.globalAlpha = Math.sin(t * Math.PI);
     ctx.beginPath();
-    ctx.ellipse(center, -28 - t * 204, 23 + 51 * t, 8, 0.05, t * 8, t * 8 + 4);
+    ctx.ellipse(0, -28 - t * 204, 23 + 51 * t, 8, 0.05, t * 8, t * 8 + 4);
     ctx.strokeStyle = "#8cfff2";
     ctx.lineWidth = 3;
     ctx.stroke();
   }
+  ctx.restore();
   ctx.restore();
   ctx.translate(center, -190);
   ctx.globalAlpha *= 1 - Math.min(age, 1);

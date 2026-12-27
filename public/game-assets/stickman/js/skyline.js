@@ -199,8 +199,9 @@ function drawCharacterPreview(time) {
       paintLine(g, "#ffcf66", 2, x, y, x - 7, y - 3);
     }
   }
-  drawRunner(g, time * 0.012, airborne, sliding, landing, tuck, getCurrentCharacterConfig(), headImage,
-    (age - 330) / 20);
+  drawRunner(g, time * 0.012, airborne, sliding, landing, tuck, (age - 330) / 20,
+    sliding ? Math.min(1, elapsed / 650) : jump && step < 2 ? 1 : 0,
+    airborne && step === 2 ? age : Infinity);
   g.restore();
   if (!airborne && !sliding && !landing) posePreview = null;
 }

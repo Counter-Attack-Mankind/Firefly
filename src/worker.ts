@@ -25,6 +25,7 @@ type ScoreEntry = {
 
 const jsonHeaders = {
 	"content-type": "application/json; charset=utf-8",
+	"cache-control": "no-store",
 };
 
 function json(data: unknown, init: ResponseInit = {}) {
@@ -64,7 +65,7 @@ async function getTopScores(db: D1Database) {
 		.prepare(
 			`SELECT name, score, created_at
 			 FROM stickman_scores
-			 ORDER BY score DESC, created_at ASC
+			 ORDER BY score DESC, created_at ASC, id ASC
 			 LIMIT 10`,
 		)
 		.all<ScoreEntry>();
@@ -117,7 +118,7 @@ async function handleLeaderboard(request: Request, env: Env) {
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
-		if (url.pathname === "/api/stickman-leaderboard") {
+		if (url.pathname.replace(/\/$/, "") === "/api/stickman-leaderboard") {
 			return handleLeaderboard(request, env);
 		}
 		return env.ASSETS.fetch(request);

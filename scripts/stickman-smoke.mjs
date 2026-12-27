@@ -152,7 +152,7 @@ for (let i = 0; i < 180 && !core.feedback; i++) step();
 assert.equal(core.feedback, "retry", "a previous landing must clear a queued stomp");
 console.log("Second jump cues and early stomp recovery passed");
 
-for (const lesson of lessons.filter((l) => l.challenge || (l.scene === "desert" && l.boss))) {
+for (const lesson of lessons.filter((l) => l.challenge || l.type === "fork" || (l.scene === "desert" && l.boss))) {
 	reset();
 	const index = lessons.indexOf(lesson);
 	game.startLesson(index);
@@ -166,6 +166,69 @@ for (const lesson of lessons.filter((l) => l.challenge || (l.scene === "desert" 
 	assert.equal(state.tutorial.target?.openedAt ?? null, null);
 	if (lesson.boss) assert.equal(state.boss.hp, 1);
 }
+
+for (const speed of [6.6, 10, 13.5]) {
+	for (const shouldJump of [false, true]) {
+		reset("city", speed);
+		game.addTerrain();
+		const bridge = roads[0];
+		assert.ok(bridge.fork);
+		assert.equal(game.isSolidGroundAt(bridge.x + bridge.w / 2), false);
+		const hurdle = obstacles[0];
+		let landed = false;
+		for (let i = 0; state.running && i < 470; i++) {
+			if (shouldJump && (game.bridgeJumpDue(bridge) ||
+				(player.onGround && hurdle.x > player.x && hurdle.x - player.x <= 16 * state.speed))) {
+				game.jump();
+			}
+			step();
+			if (player.onGround && game.roadAt(player.x) === bridge) landed = true;
+			if (player.x > bridge.x + bridge.w && player.onGround) break;
+		}
+		assert.equal(landed, shouldJump);
+		assert.equal(state.running, shouldJump);
+	}
+	// A second press just outside either boundary must not be credited when
+	// the wind scrolls underneath the runner later.
+	for (const offset of [-0.1, 0, 10, 20, 20.1]) {
+		reset("desert", speed);
+		const o = game.spawnChallenge("desert", player.x + speed * 15);
+		game.jump();
+		for (let i = 0; i < 15; i++) step();
+		o.x = player.x - offset * speed;
+		game.jump();
+		const inside = offset >= 0 && offset <= 20;
+		assert.equal(o.windAt != null, inside);
+		for (let i = 0; state.running && !o.passed && i < 90; i++) step();
+		assert.equal(o.passed, inside);
+		assert.equal(state.running, inside);
+	}
+	reset("desert", speed);
+	const wind = game.spawnChallenge("desert", player.x + speed * 12);
+	state.characterId = "csy";
+	state.secretReady = true;
+	game.jump();
+	for (let i = 0; i < 6; i++) step();
+	game.jump();
+	for (let i = 0; i < 4; i++) step();
+	game.jump();
+	for (let i = 0; state.running && i < 95; i++) step();
+	assert.ok(wind.missed && !wind.passed && !state.running);
+
+	reset("desert", speed);
+	state.characterId = "wd";
+	state.wdFanActive = true;
+	const retry = game.spawnChallenge("desert", player.x + speed * 12);
+	for (let i = 0; state.running && !state.wdReviveUsed && i < 60; i++) step();
+	assert.ok(state.running && state.wdReviveUsed && obstacles.includes(retry));
+	assert.ok(!retry.passed && !retry.missed && retry.x > player.x);
+	for (let i = 0; state.running && !retry.passed && i < 160; i++) {
+		if (game.challengeCue(retry)) game.jump();
+		step();
+	}
+	assert.ok(state.running && retry.passed && retry.windAt);
+}
+console.log("Mandatory elevated bridges and wind boundaries passed");
 
 // An incoming shot must keep its warning time and leave a recovery window
 // before another jump, no matter which obstacle was queued first.
@@ -213,6 +276,8 @@ for (const scene of ["city", "maze", "desert"]) {
 		state.obstacleInterval = 1060;
 		state.wdReviveInvincibleUntil = 1e8;
 		for (let i = 0; i < 4500 && !state.boss; i++) {
+			const wind = obstacles.find((item) => item.type === "wind");
+			if (wind && game.challengeCue(wind)) game.jump();
 			step();
 			const o = obstacles.find((item) => item.challenge);
 			if (!o) continue;

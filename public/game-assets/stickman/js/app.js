@@ -10,7 +10,7 @@ function updateScore() {
   const target = !state.developerRun && next && canvas.clientWidth >= 600 ? ` · 距第 ${leaderboardEntries.indexOf(next) + 1} 名 ${next.score - score + 1} 分` : "";
   const label = `${getCurrentSceneTheme().name}  ${distance} m   /   ${score} 分${target}`;
   const streak = state.combo > 1 ? "连收 ×" + state.combo : "最佳 " + state.highScore;
-  const dodge = canvas.clientWidth > 560 ? "  ·  闪避 " + state.perfectCount : "";
+  const dodge = canvas.clientWidth > 560 ? "  ·  惊险！" + state.perfectCount : "";
   const detail = `◆ ${state.collected}   ${streak}${shieldText}${dodge}`;
   const text = label + "\n" + detail;
   if (scoreEl.textContent !== text) scoreEl.textContent = text;
@@ -230,15 +230,17 @@ function renderCharacterCards() {
     .join("");
   options.querySelectorAll("canvas").forEach((canvas, index) => {
     const character = pageItems[index];
-    const portrait = new Image();
+    const portrait = headImages[character.id];
     const g = canvas.getContext("2d");
-    portrait.onload = () => {
-      g.translate(80, 94);
-      g.scale(2.18, 2.18);
+    const redraw = () => {
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.setTransform(2.18, 0, 0, 2.18, 80, 94);
       g.lineCap = g.lineJoin = "round";
-      drawRunnerPortrait(g, character, portrait, 0);
+      drawRunnerPortrait(g, character, 0);
     };
-    portrait.src = character.headSrc;
+    redraw();
+    if (!portrait.complete) portrait.addEventListener("load", redraw, { once: true });
   });
   updateCharacterCardsActive();
 }
@@ -252,14 +254,6 @@ function setCharacter(characterId) {
   state.characterId = character.id;
   state.secretCharge = 0;
   state.secretReady = false;
-  headImage.src = character.headSrc;
-  if (character.shieldSkillImageSrc) {
-    pdhSkillImage.src = character.shieldSkillImageSrc;
-  }
-  if (character.fanSkillImageSrc) {
-    wdSkillImage.src = character.fanSkillImageSrc;
-  }
-
   updateCharacterCardsActive();
   updateCharacterPreview();
   updateSecretProgressBar();
@@ -402,6 +396,11 @@ function updateCompactStatus() {
     else if (scene === "desert") action = wormInstruction(attack);
     else if (scene === "maze") action = nianInstruction(attack);
     else action = helicopterInstruction(boss);
+  } else if (roads.some(r => r.fork && bridgeJumpDue(r))) {
+    name = "悬空高桥";
+    action = "↑ 现在起跳";
+    ready = true;
+    progress = 1;
   } else if (obstacle) {
     name = obstacle.name;
     action = challengeHint(obstacle);
@@ -442,6 +441,7 @@ function updateControlCue() {
   } else {
     const encounter = obstacles.find(o => o.challenge && !o.passed && !o.protected);
     if (encounter) cue = challengeCue(encounter);
+    if (!cue && roads.some(r => r.fork && bridgeJumpDue(r))) cue = "now";
   }
   const slide = cue === "plunge" || cue === "slide" || state.tutorial?.lesson.slide || state.boss?.attack?.spec.high;
   const action = cue ? (slide ? "slide" : "jump") : "";
@@ -702,15 +702,6 @@ document.getElementById("characterStartButton")?.addEventListener("click", (even
     return;
   }
   startGame();
-});
-
-headImage.addEventListener("error", () => {
-  const character = getCurrentCharacterConfig();
-  if (headImage.src.endsWith(character.fallbackHeadSrc)) {
-    console.warn("无法加载角色头像，使用默认灰色头部。");
-    return;
-  }
-  headImage.src = character.fallbackHeadSrc;
 });
 
 pdhSkillImage.addEventListener("error", () => {
